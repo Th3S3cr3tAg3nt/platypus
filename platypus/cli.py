@@ -14,8 +14,10 @@ from .gadget import (
     GadgetManager,
     GadgetSpec,
     MemoryFS,
+    all_pass,
     get_builtin_profile,
     load_profile,
+    run_preflight,
 )
 from .gadget.errors import GadgetError, InvalidSpec
 from .gadget.functions import FUNCTIONS
@@ -137,6 +139,18 @@ def cmd_gadget_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_gadget_check(_args: argparse.Namespace) -> int:
+    results = run_preflight()
+    print("Gadget preflight checks:")
+    for result in results:
+        print(result.render())
+    if all_pass(results):
+        print("All checks passed – ready to apply a gadget profile.")
+        return 0
+    print("One or more checks failed; see docs/usb-gadget-engine.md for fixes.", file=sys.stderr)
+    return 1
+
+
 def cmd_gadget_status(args: argparse.Namespace) -> int:
     try:
         manager = GadgetManager()
@@ -205,6 +219,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     gadget_list = gadget_sub.add_parser("list", help="List functions, profiles and UDCs")
     gadget_list.set_defaults(handler=cmd_gadget_list)
+
+    gadget_check = gadget_sub.add_parser("check", help="Check USB gadget prerequisites")
+    gadget_check.set_defaults(handler=cmd_gadget_check)
 
     gadget_status = gadget_sub.add_parser("status", help="Show active gadget")
     gadget_status.add_argument("--gadget", default=None)

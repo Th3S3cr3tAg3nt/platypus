@@ -41,7 +41,27 @@ On the Raspberry Pi:
 5. Reboot after running `install.sh` or changing `config.txt`/`cmdline.txt`. Without this reboot, `platypus gadget list` will report `UDCs: (none detected)`.
 6. Run gadget commands as `root` (or with `sudo`) because configfs is root-owned. `platypus status` and `platypus gadget list` are safe to run as a normal user.
 
-Verify the controller and configfs root are visible:
+Verify everything with the built-in preflight check:
+
+```bash
+sudo platypus gadget check
+```
+
+This reports each prerequisite separately:
+
+```text
+Gadget preflight checks:
+  [PASS] USB device controller: 20980000.usb
+  [PASS] configfs mounted: /sys/kernel/config
+  [PASS] usb_gadget configfs root: /sys/kernel/config/usb_gadget
+  [PASS] libcomposite module: loaded
+  [PASS] dwc2 module: loaded
+  [PASS] dwc2 overlay: enabled in global/[all] section
+  [PASS] legacy g_ether: not present
+All checks passed – ready to apply a gadget profile.
+```
+
+For reference, the same paths can be inspected directly:
 
 ```bash
 ls /sys/class/udc

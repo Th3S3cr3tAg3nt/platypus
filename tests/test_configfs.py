@@ -60,3 +60,20 @@ def test_configfs_prefixes_root(tmp_path: Path):
 
     assert (tmp_path / "platypus" / "idVendor").read_text() == "0x1d6b"
     assert fs.read_text("platypus/idVendor") == "0x1d6b"
+
+
+def test_configfs_symlink_target_is_absolute_and_resolves(tmp_path: Path):
+    """A root-relative target must become absolute or Linux resolves it
+    against the link's own directory (configs/c.1), where it does not exist.
+    """
+    fs = ConfigFS(root=tmp_path, udc_root=tmp_path / "udc")
+    fs.mkdir("platypus/functions/hid.usb0", parents=True)
+    fs.mkdir("platypus/configs/c.1", parents=True)
+
+    fs.symlink("platypus/functions/hid.usb0", "platypus/configs/c.1/hid.usb0")
+
+    link = tmp_path / "platypus" / "configs" / "c.1" / "hid.usb0"
+    assert link.is_symlink()
+    assert Path(link.readlink()).is_absolute()
+    assert link.resolve() == tmp_path / "platypus" / "functions" / "hid.usb0"
+    assert link.exists()

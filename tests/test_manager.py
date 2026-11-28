@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from platypus.gadget.configfs import MemoryFS
+from platypus.gadget.configfs import ConfigFS, MemoryFS
 from platypus.gadget.errors import BindFailed, InvalidSpec, MassStorageBackingMissing, NoUDCFound
 from platypus.gadget.functions import FunctionRequest
 from platypus.gadget.manager import GadgetManager, GadgetSpec
@@ -32,6 +32,29 @@ def test_apply_builds_expected_tree():
     assert fs.read_text("platypus/idProduct") == "0x0104"
     assert fs.read_text("platypus/strings/0x409/manufacturer") == "Platypus"
     assert fs.is_symlink("platypus/configs/c.1/hid.usb0")
+
+
+def test_apply_with_real_configfs_creates_resolvable_links(tmp_path: Path):
+    """Regression: symlinks must point at real function directories when the
+    real filesystem adapter is used, not just in the in-memory dry run.
+    """
+    root = tmp_path / "config"
+    root.mkdir()
+    udc_root = tmp_path / "udc"
+    udc_root.mkdir()
+    (udc_root / "ci-udc").mkdir()
+    fs = ConfigFS(root=root, udc_root=udc_root)
+    manager = GadgetManager(
+        fs=fs, udc="ci-udc", retries=1, sleep_fn=lambda _seconds: None
+    )
+
+    status = manager.apply(GadgetSpec(functions=[FunctionRequest("hid")]))
+
+    assert status.active is True
+    link = root / "platypus" / "configs" / "c.1" / "hid.usb0"
+    assert link.is_symlink()
+    assert link.exists()
+    assert link.resolve() == root / "platypus" / "functions" / "hid.usb0"
 
 
 def test_apply_is_idempotent():

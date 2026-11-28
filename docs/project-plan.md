@@ -92,7 +92,7 @@ platypus/
 - Project plan + architecture docs
 
 ### Phase 1 – USB Gadget Engine
-> Status: implemented in `platypus/gadget`; installer verified on Pi Zero W. Final gadget-enumeration checks require a visible UDC after reboot.
+> Status: complete. Implemented in `platypus/gadget` and verified on Raspberry Pi Zero W v1.1 (32-bit OS): UDC enumeration, configfs preflight, and `hid_only` apply all pass on hardware. Remaining profiles can be exercised with `sudo platypus gadget apply <profile>`.
 
 - Python helpers for configfs
 - Support for HID, RNDIS/ECM, Mass Storage, ACM
