@@ -1,0 +1,251 @@
+# Platypus Architecture Framework
+
+A Bash Bunny–style multi-vector USB attack and automation platform built on the Raspberry Pi Zero (preferably Zero W / Zero 2 W).
+
+**Status**: Architecture only – not an implementation.
+
+---
+
+## 1. Design Goals & Constraints
+
+- Run on a **minimal Raspberry Pi OS Lite** (Bookworm or later) or a hardened derivative (DietPi / custom debootstrap).
+- Prefer **Python 3** for orchestration, payload logic, web UI, and DuckyScript interpretation where practical.
+- USB gadget mode via Linux `configfs` + `libcomposite` (or a thin Python wrapper around it).
+- Modes are first-class, human-editable, and survive reboots.
+- Bluetooth is the primary out-of-band management channel (web UI).
+- Support DuckyScript payloads (and simple extensions) as first-class citizens.
+- Keep the attack surface small: no unnecessary services, read-only root where feasible, payload isolation.
+
+---
+
+## 2. High-Level Layers
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  Management Plane (Bluetooth Web UI + CLI)                  │
+│  Flask/FastAPI + BLE/BNEP or Bluetooth PAN                  │
+├─────────────────────────────────────────────────────────────┤
+│  Mode & Payload Orchestrator (Python)                       │
+│  Reads mode → configures gadgets → launches payload(s)      │
+├─────────────────────────────────────────────────────────────┤
+│  USB Gadget Engine                                          │
+│  configfs / libcomposite + Python helpers                   │
+│  (HID, RNDIS/ECM, Mass Storage, ACM, multi-function)        │
+├─────────────────────────────────────────────────────────────┤
+│  Payload Runtime                                            │
+│  • DuckyScript interpreter (Python)                         │
+│  • Native Python / Bash / shell payloads                    │
+│  • Extension points (Python modules)                        │
+├─────────────────────────────────────────────────────────────┤
+│  Base OS + Kernel                                           │
+│  Minimal RPi OS Lite + dwc2 + libcomposite + Bluetooth      │
+└─────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 3. Base System
+
+### Operating System
+- **Primary recommendation**: Raspberry Pi OS Lite (64-bit preferred on Zero 2 W).
+- Strip to essentials. Avoid desktop components and unnecessary services.
+
+### Required Kernel Support
+- `dwc2`
+- `libcomposite`
+- Bluetooth stack (`bluetooth`, `bnep`, etc.)
+
+### Boot Behaviour
+- Early systemd target that runs the Mode Manager before most other services.
+
+### Suggested Filesystem Layout
+
+```
+/opt/platypus/
+├── bin/                  # CLI tools, gadget helpers
+├── lib/                  # Python packages (orchestrator, ducky, gadget)
+├── modes/                # Human-editable mode definitions
+│   ├── active            # Current active mode (simple text file)
+│   ├── 1.conf
+│   ├── 2.conf
+│   └── ...
+├── payloads/             # Actual payload content
+│   ├── ducky/
+│   ├── python/
+│   └── bash/
+├── web/                  # Static assets + templates for management UI
+├── state/                # Runtime state, loot, logs (tmpfs or persistent)
+└── config/               # Global defaults
+```
+
+Modes and payloads should live in a location that is easy to mount and edit from another machine (or via the web UI).
+
+---
+
+## 4. Mode System (Core Abstraction)
+
+A **mode** is a simple, hand-editable definition that answers:
+
+- Which USB functions to present (and in what combination).
+- Which payload(s) to run and in what order.
+- Optional: LED behaviour, network settings, timeouts, extensions.
+
+### Example Mode Definition (YAML)
+
+```yaml
+# /opt/platypus/modes/quickcreds.conf
+name: QuickCreds
+description: RNDIS + HID for credential harvesting
+usb:
+  functions:
+    - rndis
+    - hid
+  vid: 0x1d6b
+  pid: 0x0104
+payload:
+  - type: ducky
+    file: payloads/ducky/quickcreds.txt
+  - type: python
+    file: payloads/python/responder_helper.py
+    args: ["--interface", "usb0"]
+on_finish: switch_to arming   # or reboot, poweroff, etc.
+led: blink_purple
+```
+
+### Mode Lifecycle
+
+1. Current mode is stored in a single file (e.g. `modes/active` containing the mode name or path).
+2. On boot the orchestrator:
+   - Reads `active`.
+   - Loads the corresponding `.conf`.
+   - Tears down any existing gadgets.
+   - Builds the composite gadget via configfs.
+   - Brings up interfaces (usb0, etc.).
+   - Executes the payload list.
+3. Switching modes = write new name to `active` + reboot (or hot-reload where safe).  
+   **Reboot is the reliable path** for clean USB re-enumeration.
+
+Modes are intentionally plain text / YAML so they can be edited by hand on any machine.
+
+---
+
+## 5. USB Gadget Engine
+
+- Thin Python library that talks to configfs (`/sys/kernel/config/usb_gadget/`).
+- Supports simultaneous functions:
+  - **HID** (keyboard / mouse / consumer control) → `/dev/hidgX`
+  - **RNDIS** (Windows) + **ECM/NCM** (Linux/macOS)
+  - **Mass Storage** (file-backed or block device)
+  - **ACM** serial
+  - Optional future functions (MIDI, printer, etc.)
+- Pre-defined “personalities” (e.g. “ATTACK”, “storage only”, “serial console”) that modes can reference.
+- VID/PID, serial number, manufacturer strings are configurable per mode so the device can present different identities.
+
+---
+
+## 6. Payload Runtime
+
+### DuckyScript
+- Pure-Python interpreter (or thin wrapper around an existing one).
+- Maps standard commands (`STRING`, `DELAY`, `ENTER`, `GUI r`, etc.) to HID reports written to `/dev/hidg0`.
+- Platypus-specific extensions:
+  - `WAIT_FOR_IP`
+  - `RUN_PYTHON`
+  - `LED`
+  - `SWITCH_MODE`
+  - etc.
+
+### Python Payloads
+- Run under a controlled environment.
+- Can import gadget and network helper libraries.
+
+### Bash / Shell Payloads
+- Executed directly.
+- Environment variables expose interface names, mode info, loot paths, etc.
+
+### Payload Organisation
+- Directory-based discovery with optional manifests.
+- Loot / results written to a known location (`/opt/platypus/state/loot/`) that the web UI can expose for download.
+
+---
+
+## 7. Bluetooth Management Plane
+
+On boot (or on demand) the device:
+
+1. Makes Bluetooth discoverable / pairable with a fixed or configurable name (e.g. `Platypus-XXXX`).
+2. Creates a BNEP Personal Area Network (or equivalent) so the operator’s phone/laptop receives an IP on a private network.
+3. Runs a lightweight Python web server (FastAPI or Flask + uvicorn) bound **only** to the Bluetooth interface.
+
+### Web UI Capabilities (Minimum Viable)
+
+- View and change the active mode
+- Upload / edit / delete modes and payloads (in-browser text editor for DuckyScript and configs)
+- View status, logs, and loot
+- Trigger reboot into a chosen mode
+- Basic authentication (PIN or password stored in a config file)
+
+**Fallback**: Classic Bluetooth serial (RFCOMM) for a simple CLI if a full web UI is not required, but the primary design target is the web interface over Bluetooth.
+
+---
+
+## 8. Boot & Service Flow (systemd)
+
+| Service                    | Responsibility                                      | Notes |
+|---------------------------|-----------------------------------------------------|-------|
+| `platypus-early.service`   | Load modules, mount payload partition if needed     | Very early |
+| `platypus-mode.service`    | Read active mode, configure gadgets, start payloads | Critical path |
+| `platypus-bluetooth.service` | Bring up Bluetooth PAN + web UI                   | Can run in parallel |
+| `platypus-watchdog` (opt.) | Monitor for mode-switch requests or failed payloads | Optional |
+
+Most conventional network services remain disabled until a mode explicitly enables them.
+
+---
+
+## 9. Security & Operational Considerations
+
+- Root filesystem can be made mostly read-only; only `/opt/platypus/state` and a small config area are writable.
+- Clear privilege boundaries for payloads.
+- Bluetooth interface is firewalled; only the web UI port is exposed.
+- Easy “arming” mode that presents as ordinary mass storage containing documentation and the mode editor.
+- All mode and payload files remain plain text so they can be edited by mounting the SD card or via the web UI.
+
+---
+
+## 10. Extension Points
+
+- Python plugin API for new USB functions or payload types.
+- LED / status abstraction (GPIO or WS2812 on supported boards).
+- Simple physical “switch” emulation via a GPIO button **or** via the web UI (write new active mode + reboot).
+- Future possibilities: Wi-Fi AP as secondary management channel, Cloud C2-style callbacks, etc.
+
+---
+
+## 11. Key Design Decisions Summary
+
+| Concern              | Choice                                      | Rationale                                      |
+|----------------------|---------------------------------------------|------------------------------------------------|
+| OS                   | Minimal Raspberry Pi OS Lite                | Familiar, solid gadget & Bluetooth support     |
+| Language             | Python 3 core + DuckyScript interpreter     | Rapid development, easy payload authoring      |
+| Mode storage         | Plain text / YAML files                     | Fully human-editable, no database required     |
+| Mode switching       | Write `active` + reboot                     | Cleanest USB re-enumeration                    |
+| Management           | Bluetooth PAN + web UI                      | No extra radio or cable needed                 |
+| USB                  | configfs + Python helpers                   | Full control, multi-function composites        |
+| Payloads             | DuckyScript + Python + shell                | Maximum compatibility with existing ecosystem  |
+
+---
+
+## 12. Relationship to Existing Tools
+
+| Feature                        | Bash Bunny          | PoisonTap              | Platypus (this design)          |
+|--------------------------------|---------------------|------------------------|--------------------------------|
+| Multi-function USB gadget      | Yes                 | Ethernet only          | Yes (configurable)             |
+| Mode / switch system           | Hardware switch     | N/A                    | File-based + reboot            |
+| DuckyScript                    | Native              | No                     | First-class Python interpreter |
+| Management interface           | None (payload only) | None                   | Bluetooth web UI               |
+| Base hardware                  | Custom              | Pi Zero                | Pi Zero / Zero W / Zero 2 W    |
+| Human-editable configs         | Limited             | N/A                    | Primary design goal            |
+
+---
+
+*This document describes the architecture only. No implementation, code, or concrete payloads are included.*

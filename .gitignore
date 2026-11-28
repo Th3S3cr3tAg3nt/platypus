@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+*.egg
+
+# Platypus runtime
+state/loot/*
+!state/loot/.gitkeep
+state/*.log
+third_party/*
+!third_party/.gitkeep
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+
+# Secrets
+*.pem
+.env
+config/local.yaml

@@ -1,0 +1,15 @@
+name: storage_only
+description: Phase 1 test mode - USB mass storage only
+usb:
+  functions:
+    - name: mass_storage
+      file: state/arming.img
+      removable: true
+  vid: "0x1d6b"
+  pid: "0x0104"
+  manufacturer: "Platypus"
+  product: "Platypus Storage"
+  max_power: 250
+payload: []
+led: none
+on_finish: none

@@ -1,0 +1,24 @@
+# Declarative external modules for Platypus
+# The install.sh / platypus update command will process this file.
+
+modules:
+  # Example: community DuckyScript payloads (adjust repo as desired)
+  # - name: community-ducky
+  #   repo: https://github.com/hak5/usbrubberducky-payloads.git
+  #   ref: master
+  #   path: payloads/community/ducky
+  #   type: content
+
+  # Example of a Python package installed via pip from Git
+  # - name: some-helper
+  #   repo: https://github.com/example/usb-gadget-helpers.git
+  #   ref: v0.1.0
+  #   pip: true
+
+  # Placeholder so the file is valid
+  - name: placeholder
+    repo: https://github.com/Th3S3cr3tAg3nt/platypus.git
+    ref: main
+    path: third_party/placeholder
+    type: content
+    enabled: false

@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Platypus command-line interface."""
+
+import argparse
+from copy import deepcopy
+from pathlib import Path
+import sys
+from typing import Any, List, Optional
+
+from . import __version__
+from .gadget import (
+    BUILTIN_PROFILES,
+    ConfigFS,
+    GadgetManager,
+    GadgetSpec,
+    MemoryFS,
+    get_builtin_profile,
+    load_profile,
+)
+from .gadget.errors import GadgetError, InvalidSpec
+from .gadget.functions import FUNCTIONS
+from .gadget.manager import DEFAULT_GADGET_NAME, parse_id
+
+
+def _arg_id(value: str) -> int:
+    try:
+        return parse_id(value, "USB ID")
+    except InvalidSpec as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def cmd_version(_args: argparse.Namespace) -> int:
+    print(f"Platypus {__version__}")
+    return 0
+
+
+def cmd_status(_args: argparse.Namespace) -> int:
+    print("Platypus status")
+    print(f"  Version       : {__version__}")
+    active = Path("/opt/platypus/modes/active")
+    if active.exists():
+        print(f"  Active mode   : {active.read_text(encoding='utf-8').strip()}")
+    else:
+        print("  Active mode   : (not set)")
+    print("  Bluetooth UI  : not yet implemented (Phase 4)")
+    print("USB gadget:")
+    try:
+        print(GadgetManager().status().render())
+    except GadgetError as exc:
+        print(f"  Gadget status unavailable: {exc}")
+    return 0
+
+
+def cmd_boot(_args: argparse.Namespace) -> int:
+    """Called by systemd on boot – kept as a stub until Phase 2."""
+    print("Platypus boot orchestrator (stub) – gadget mode wiring arrives in Phase 2.")
+    return 0
+
+
+def _add_spec_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("profile", nargs="?", help="built-in profile name")
+    parser.add_argument("--functions", help="comma-separated functions, e.g. hid,ecm")
+    parser.add_argument("--profile-file", help="YAML profile/mode file")
+    parser.add_argument("--gadget", default=None, help="configfs gadget directory name")
+    parser.add_argument("--vid", type=_arg_id, default=None, help="USB vendor ID")
+    parser.add_argument("--pid", type=_arg_id, default=None, help="USB product ID")
+    parser.add_argument("--manufacturer", default=None)
+    parser.add_argument("--product", default=None)
+    parser.add_argument("--serial", default=None)
+    parser.add_argument("--max-power", type=int, default=None)
+    parser.add_argument(
+        "--allow-multiple-network",
+        action="store_true",
+        help="allow ecm and rndis in the same composite gadget",
+    )
+
+
+def _spec_from_args(args: argparse.Namespace, *, strict: bool = True) -> GadgetSpec:
+    gadget_name = getattr(args, "gadget", None) or DEFAULT_GADGET_NAME
+
+    if getattr(args, "profile_file", None):
+        spec = load_profile(Path(args.profile_file), name=gadget_name)
+    elif getattr(args, "functions", None):
+        names: List[str] = [item.strip() for item in args.functions.split(",") if item.strip()]
+        from .gadget.functions import FunctionRequest
+
+        spec = GadgetSpec(
+            name=gadget_name,
+            functions=[FunctionRequest(name) for name in names],
+        )
+    elif getattr(args, "profile", None):
+        spec = deepcopy(get_builtin_profile(args.profile))
+    else:
+        raise GadgetError("choose a profile, --functions, or --profile-file")
+
+    spec.name = gadget_name
+    spec.strict_validation = strict
+
+    overrides = {
+        "vid": args.vid,
+        "pid": args.pid,
+        "manufacturer": args.manufacturer,
+        "product": args.product,
+        "serial": args.serial,
+        "max_power": args.max_power,
+    }
+    for key, value in overrides.items():
+        if value is not None:
+            setattr(spec, key, value)
+    if getattr(args, "allow_multiple_network", False):
+        spec.allow_multiple_network = True
+    return spec
+
+
+def _handle_error(exc: Exception) -> int:
+    print(f"error: {exc}", file=sys.stderr)
+    return 1
+
+
+def cmd_gadget_list(args: argparse.Namespace) -> int:
+    print("USB functions:")
+    for name, definition in sorted(FUNCTIONS.items()):
+        aliases = f" (aliases: {', '.join(definition.aliases)})" if definition.aliases else ""
+        print(f"  {name:14} {definition.configfs_name:18} {definition.description}{aliases}")
+
+    print("Built-in profiles:")
+    for name, spec in sorted(BUILTIN_PROFILES.items()):
+        functions = ", ".join(request.name for request in spec.functions)
+        print(f"  {name:14} {functions}")
+
+    try:
+        udcs = ConfigFS().list_udcs()
+    except OSError as exc:
+        udcs = []
+        print(f"  UDC discovery failed: {exc}")
+    print(f"UDCs: {', '.join(udcs) if udcs else '(none detected)'}")
+    return 0
+
+
+def cmd_gadget_status(args: argparse.Namespace) -> int:
+    try:
+        manager = GadgetManager()
+        print(manager.status(args.gadget or DEFAULT_GADGET_NAME).render())
+        return 0
+    except (GadgetError, OSError) as exc:
+        return _handle_error(exc)
+
+
+def cmd_gadget_plan(args: argparse.Namespace) -> int:
+    try:
+        spec = _spec_from_args(args, strict=False)
+        fake = MemoryFS(udcs=["plan-udc"])
+        manager = GadgetManager(
+            fs=fake,
+            udc="plan-udc",
+            retries=1,
+            sleep_fn=lambda _seconds: None,
+            install_root=spec.install_root,
+        )
+        manager.apply(spec)
+        print(f"Dry-run plan for profile gadget {spec.name!r}:")
+        for operation in fake.operations:
+            print(f"  {operation.render()}")
+        return 0
+    except (GadgetError, OSError) as exc:
+        return _handle_error(exc)
+
+
+def cmd_gadget_apply(args: argparse.Namespace) -> int:
+    try:
+        spec = _spec_from_args(args)
+        manager = GadgetManager(install_root=spec.install_root)
+        status = manager.apply(spec)
+        print("Gadget applied:")
+        print(status.render())
+        return 0
+    except (GadgetError, OSError) as exc:
+        return _handle_error(exc)
+
+
+def cmd_gadget_teardown(args: argparse.Namespace) -> int:
+    try:
+        name = args.gadget or DEFAULT_GADGET_NAME
+        GadgetManager().teardown(name)
+        print(f"Gadget {name!r} torn down (if it existed).")
+        return 0
+    except (GadgetError, OSError) as exc:
+        return _handle_error(exc)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="platypus",
+        description="Platypus – USB attack & automation platform for Raspberry Pi Zero",
+    )
+    parser.add_argument("--version", action="store_true", help="Show version")
+
+    sub = parser.add_subparsers(dest="command")
+    sub.add_parser("version", help="Show version")
+    sub.add_parser("status", help="Show current status")
+    sub.add_parser("boot", help="Boot-time orchestrator (used by systemd)")
+
+    gadget = sub.add_parser("gadget", help="Inspect and manage USB gadgets")
+    gadget_sub = gadget.add_subparsers(dest="gadget_command")
+
+    gadget_list = gadget_sub.add_parser("list", help="List functions, profiles and UDCs")
+    gadget_list.set_defaults(handler=cmd_gadget_list)
+
+    gadget_status = gadget_sub.add_parser("status", help="Show active gadget")
+    gadget_status.add_argument("--gadget", default=None)
+    gadget_status.set_defaults(handler=cmd_gadget_status)
+
+    gadget_plan = gadget_sub.add_parser("plan", help="Dry-run a gadget profile")
+    _add_spec_arguments(gadget_plan)
+    gadget_plan.set_defaults(handler=cmd_gadget_plan)
+
+    gadget_apply = gadget_sub.add_parser("apply", help="Build and bind a gadget")
+    _add_spec_arguments(gadget_apply)
+    gadget_apply.set_defaults(handler=cmd_gadget_apply)
+
+    gadget_teardown = gadget_sub.add_parser("teardown", help="Unbind and remove a gadget")
+    gadget_teardown.add_argument("--gadget", default=None)
+    gadget_teardown.set_defaults(handler=cmd_gadget_teardown)
+
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.version or args.command == "version":
+        return cmd_version(args)
+    if args.command == "status":
+        return cmd_status(args)
+    if args.command == "boot":
+        return cmd_boot(args)
+    if args.command == "gadget":
+        handler: Any = getattr(args, "handler", None)
+        if handler is None:
+            parser.parse_args(["gadget", "--help"])
+            return 0
+        return handler(args)
+
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

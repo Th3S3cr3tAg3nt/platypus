@@ -1,0 +1,13 @@
+name: ecm_only
+description: Phase 1 test mode - ECM network only
+usb:
+  functions:
+    - ecm
+  vid: "0x1d6b"
+  pid: "0x0104"
+  manufacturer: "Platypus"
+  product: "Platypus ECM Network"
+  max_power: 250
+payload: []
+led: none
+on_finish: none

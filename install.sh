@@ -1,0 +1,236 @@
+#!/bin/bash
+#
+# Platypus install / bootstrap script
+# Target: Raspberry Pi OS Lite on Pi Zero / Zero W / Zero 2 W
+#
+# Usage:
+#   sudo ./install.sh              # Full install
+#   sudo ./install.sh --update     # Update code + modules
+#   sudo ./install.sh --dev        # Development mode (editable install)
+#
+
+set -euo pipefail
+
+# ----- Configuration -----
+INSTALL_ROOT="/opt/platypus"
+SERVICE_USER="root"          # Can be changed later to a dedicated user
+PYTHON="python3"
+PIP="pip3"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Colours
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+log()  { echo -e "${GREEN}[+]${NC} $*"; }
+warn() { echo -e "${YELLOW}[!]${NC} $*"; }
+err()  { echo -e "${RED}[x]${NC} $*" >&2; }
+
+# ----- Helpers -----
+check_root() {
+    if [[ $EUID -ne 0 ]]; then
+        err "This script must be run as root (sudo ./install.sh)"
+        exit 1
+    fi
+}
+
+check_platform() {
+    if ! grep -q "Raspberry Pi" /proc/device-tree/model 2>/dev/null; then
+        warn "This does not appear to be a Raspberry Pi. Continuing anyway..."
+    fi
+}
+
+# ----- Main steps -----
+install_system_packages() {
+    log "Updating apt and installing system packages..."
+    apt-get update -qq
+    apt-get install -y --no-install-recommends \
+        python3 \
+        python3-pip \
+        python3-venv \
+        python3-yaml \
+        git \
+        rsync \
+        bluez \
+        bluez-tools \
+        bluetooth \
+        libbluetooth-dev \
+        dnsmasq \
+        iptables \
+        curl \
+        ca-certificates
+    # USB gadget related (usually already present on Pi OS)
+    # dwc2 and libcomposite are kernel modules
+}
+
+create_directories() {
+    log "Creating directory structure under ${INSTALL_ROOT}..."
+    mkdir -p "${INSTALL_ROOT}"/{bin,config,modes,payloads/{ducky,python,bash},state/loot,systemd,third_party,web}
+    # Copy or link current repo content
+    rsync -a --exclude='.git' --exclude='state' "${REPO_DIR}/" "${INSTALL_ROOT}/" || {
+        # Fallback if rsync not available
+        cp -a "${REPO_DIR}"/* "${INSTALL_ROOT}/" 2>/dev/null || true
+    }
+}
+
+install_python_package() {
+    log "Installing Platypus Python package..."
+    cd "${INSTALL_ROOT}"
+
+    # Create a virtual environment (optional but cleaner)
+    if [[ ! -d "${INSTALL_ROOT}/venv" ]]; then
+        ${PYTHON} -m venv "${INSTALL_ROOT}/venv"
+    fi
+    # shellcheck disable=SC1091
+    source "${INSTALL_ROOT}/venv/bin/activate"
+
+    pip install --upgrade pip setuptools wheel
+    pip install -r requirements.txt
+
+    # Editable install so development is easy
+    pip install -e .
+
+    # Make sure the platypus command is available system-wide
+    cat > /usr/local/bin/platypus << 'EOF'
+#!/bin/bash
+INSTALL_ROOT="/opt/platypus"
+source "${INSTALL_ROOT}/venv/bin/activate"
+exec python -m platypus "$@"
+EOF
+    chmod +x /usr/local/bin/platypus
+}
+
+setup_modes() {
+    log "Setting up default mode..."
+    if [[ ! -f "${INSTALL_ROOT}/modes/active" ]]; then
+        echo "arming" > "${INSTALL_ROOT}/modes/active"
+    fi
+
+    # Simple example mode if none exist
+    if [[ ! -f "${INSTALL_ROOT}/modes/arming.yaml" ]]; then
+        cat > "${INSTALL_ROOT}/modes/arming.yaml" << 'EOF'
+name: arming
+description: Safe storage mode – presents as a USB drive
+usb:
+  functions:
+    - mass_storage
+  vid: "0x1d6b"
+  pid: "0x0104"
+payload: []
+led: solid_green
+EOF
+    fi
+
+    # Backing image used by the storage test profiles.
+    if [[ ! -f "${INSTALL_ROOT}/state/arming.img" ]]; then
+        log "Creating 64 MiB mass-storage backing image..."
+        truncate -s 64M "${INSTALL_ROOT}/state/arming.img"
+    fi
+}
+
+enable_modules() {
+    log "Ensuring USB gadget modules are available..."
+    modprobe dwc2 || true
+    modprobe libcomposite || true
+
+    local config_file="/boot/firmware/config.txt"
+    [[ -f "${config_file}" ]] || config_file="/boot/config.txt"
+    if [[ -f "${config_file}" ]]; then
+        if ! grep -q '^dtoverlay=dwc2' "${config_file}"; then
+            log "Adding dtoverlay=dwc2 to ${config_file}"
+            echo "dtoverlay=dwc2" >> "${config_file}"
+        fi
+    else
+        warn "Could not find config.txt; add 'dtoverlay=dwc2' manually."
+    fi
+
+    # g_ether is the legacy gadget driver and conflicts with configfs gadgets.
+    local cmdline="/boot/firmware/cmdline.txt"
+    [[ -f "${cmdline}" ]] || cmdline="/boot/cmdline.txt"
+    if [[ -f "${cmdline}" ]] && grep -q 'g_ether' "${cmdline}"; then
+        warn "g_ether is present in ${cmdline} and conflicts with configfs gadgets."
+        warn "Remove 'modules-load=dwc2,g_ether' from that line, then reboot."
+    fi
+}
+
+install_systemd_units() {
+    log "Installing systemd units (stubs for now)..."
+    # Placeholder – real units will be added in later phases
+    cat > /etc/systemd/system/platypus-mode.service << EOF
+[Unit]
+Description=Platypus Mode Orchestrator
+After=local-fs.target
+Before=bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=${INSTALL_ROOT}
+ExecStart=/usr/local/bin/platypus boot
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+    systemctl daemon-reload
+    # systemctl enable platypus-mode.service   # Enable once the command exists
+}
+
+process_deps() {
+    log "Processing external modules from deps.yaml (if any)..."
+    # Placeholder for future implementation
+    # A real version would parse deps.yaml and git clone / pip install
+    if [[ -f "${INSTALL_ROOT}/deps.yaml" ]]; then
+        warn "deps.yaml processing is not fully implemented yet (Phase 0)."
+    fi
+}
+
+print_final_message() {
+    echo
+    log "Platypus installation complete (Phase 1 gadget engine)."
+    echo
+    echo "Next steps:"
+    echo "  1. Reboot so dtoverlay=dwc2 takes effect"
+    echo "  2. platypus gadget list"
+    echo "  3. sudo platypus gadget apply hid_only"
+    echo "  4. sudo platypus gadget teardown"
+    echo
+    echo "Documentation: ${INSTALL_ROOT}/docs/"
+    echo
+}
+
+# ----- Argument parsing -----
+UPDATE=false
+DEV_MODE=false
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --update) UPDATE=true; shift ;;
+        --dev)    DEV_MODE=true; shift ;;
+        -h|--help)
+            echo "Usage: sudo ./install.sh [--update] [--dev]"
+            exit 0
+            ;;
+        *) err "Unknown option: $1"; exit 1 ;;
+    esac
+done
+
+# ----- Main -----
+check_root
+check_platform
+
+log "Starting Platypus installation from ${REPO_DIR}"
+
+install_system_packages
+create_directories
+install_python_package
+setup_modes
+enable_modules
+install_systemd_units
+process_deps
+
+print_final_message

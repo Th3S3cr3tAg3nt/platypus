@@ -1,0 +1,14 @@
+name: hid_ecm
+description: Phase 1 test mode - composite HID keyboard plus ECM network
+usb:
+  functions:
+    - hid
+    - ecm
+  vid: "0x1d6b"
+  pid: "0x0104"
+  manufacturer: "Platypus"
+  product: "Platypus HID + ECM"
+  max_power: 250
+payload: []
+led: none
+on_finish: none

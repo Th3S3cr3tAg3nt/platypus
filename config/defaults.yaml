@@ -1,0 +1,27 @@
+# Global defaults for Platypus
+
+device:
+  name_prefix: "Platypus"
+  # Last 4 of serial or random suffix will be appended
+
+paths:
+  modes: /opt/platypus/modes
+  payloads: /opt/platypus/payloads
+  state: /opt/platypus/state
+  loot: /opt/platypus/state/loot
+
+usb:
+  default_vid: "0x1d6b"
+  default_pid: "0x0104"
+  manufacturer: "Platypus"
+  product: "Platypus USB Platform"
+
+bluetooth:
+  enabled: true
+  discoverable: true
+  pin: "123456"          # Change this
+  web_port: 8080
+
+logging:
+  level: INFO
+  file: /opt/platypus/state/platypus.log

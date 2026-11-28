@@ -1,0 +1,13 @@
+name: hid_only
+description: Phase 1 test mode - HID keyboard only
+usb:
+  functions:
+    - hid
+  vid: "0x1d6b"
+  pid: "0x0104"
+  manufacturer: "Platypus"
+  product: "Platypus HID"
+  max_power: 250
+payload: []
+led: none
+on_finish: none
