@@ -4,6 +4,8 @@ The Phase 1 gadget engine builds composite USB gadgets through Linux `configfs`.
 
 ## Hardware prerequisites
 
+This works on a **Raspberry Pi Zero W v1.1** running 32-bit Raspberry Pi OS Lite. That board is ARMv6, so use a 32-bit image; 64-bit images are not supported by the hardware. The Phase 1 core dependencies are just Python 3 and PyYAML, so the install stays small and avoids extension modules that are painful to build on ARMv6. The web UI stack is optional and deferred to Phase 4.
+
 On the Raspberry Pi:
 
 1. Use Raspberry Pi OS Lite (Bookworm or later).

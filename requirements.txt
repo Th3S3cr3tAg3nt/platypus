@@ -1,10 +1,2 @@
-# Core
+# Core runtime (Phase 1). Kept deliberately small for 32-bit Pi Zero W.
 PyYAML>=6.0
-fastapi>=0.110.0
-uvicorn[standard]>=0.27.0
-jinja2>=3.1.0
-python-multipart>=0.0.9
-
-# Optional / future
-# bleak>=0.21.0          # if using BLE directly
-# netifaces>=0.11.0

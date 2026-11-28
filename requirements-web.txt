@@ -1,0 +1,7 @@
+# Management web UI dependencies (Phase 4). Install separately when needed.
+# Plain uvicorn is used intentionally; uvicorn[standard] pulls extension
+# modules that are awkward to build on ARMv6 Pi Zero W.
+fastapi>=0.110.0
+uvicorn>=0.27.0
+jinja2>=3.1.0
+python-multipart>=0.0.9

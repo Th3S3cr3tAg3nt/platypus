@@ -87,6 +87,7 @@ install_python_package() {
     source "${INSTALL_ROOT}/venv/bin/activate"
 
     pip install --upgrade pip setuptools wheel
+    # Core only: the web stack is optional and arrives with Phase 4.
     pip install -r requirements.txt
 
     # Editable install so development is easy
