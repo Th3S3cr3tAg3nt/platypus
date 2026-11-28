@@ -70,6 +70,37 @@ def test_apply_is_idempotent():
     assert fs.read_text("platypus/UDC") == "ci-udc"
 
 
+def test_teardown_unlinks_config_symlinks_before_rmtree():
+    """configfs rejects rmdir of a function still linked from configs/c.1."""
+    inner = MemoryFS(udcs=["ci-udc"])
+    calls = []
+
+    class RecordingFS:
+        def __getattr__(self, name):
+            def call(*args, **kwargs):
+                calls.append((name, args))
+                return getattr(inner, name)(*args, **kwargs)
+
+            return call
+
+    manager = GadgetManager(
+        fs=RecordingFS(),
+        udc="ci-udc",
+        retries=1,
+        sleep_fn=lambda _seconds: None,
+    )
+    manager.apply(GadgetSpec(functions=[FunctionRequest("hid")]))
+    calls.clear()
+
+    manager.teardown()
+
+    link_call = ("unlink", ("platypus/configs/c.1/hid.usb0",))
+    tree_call = ("rmtree", ("platypus",))
+    assert link_call in calls
+    assert tree_call in calls
+    assert calls.index(link_call) < calls.index(tree_call)
+
+
 def test_teardown_removes_gadget_completely():
     fs = MemoryFS(udcs=["ci-udc"])
     manager = make_manager(fs)

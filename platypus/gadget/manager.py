@@ -243,6 +243,16 @@ class GadgetManager:
                 self.fs.write_text(udc_path, "")
             except OSError:
                 pass
+
+        # configfs will not rmdir a function while a config symlink still
+        # references it (EBUSY).  Unlink config symlinks first.
+        config = f"{name}/configs/c.1"
+        if self.fs.is_dir(config):
+            for child in self.fs.iterdir(config):
+                path = f"{config}/{child}"
+                if self.fs.is_symlink(path):
+                    self.fs.unlink(path)
+
         self.fs.rmtree(name)
 
     def status(self, name: str = DEFAULT_GADGET_NAME) -> GadgetStatus:
