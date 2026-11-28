@@ -131,10 +131,36 @@ EOF
     fi
 }
 
+ensure_configfs() {
+    log "Ensuring configfs is mounted for USB gadgets..."
+
+    # libcomposite creates /sys/kernel/config/usb_gadget when loaded.
+    local modules="/etc/modules"
+    if [[ -f "${modules}" ]] && ! grep -qE '^[[:space:]]*libcomposite([[:space:]]|$)' "${modules}"; then
+        log "Adding libcomposite to ${modules}"
+        echo "libcomposite" >> "${modules}"
+    fi
+
+    # Mount configfs now and on every boot.
+    local fstab="/etc/fstab"
+    if [[ -f "${fstab}" ]] && ! grep -qE '^[[:space:]]*configfs[[:space:]]+/sys/kernel/config([[:space:]]|$)' "${fstab}"; then
+        log "Adding configfs mount to ${fstab}"
+        echo "configfs /sys/kernel/config configfs defaults 0 0" >> "${fstab}"
+    fi
+
+    if ! mountpoint -q /sys/kernel/config; then
+        log "Mounting configfs at /sys/kernel/config"
+        if ! mount -t configfs none /sys/kernel/config; then
+            warn "Could not mount configfs; gadget apply will fail until it is mounted"
+        fi
+    fi
+}
+
 enable_modules() {
     log "Ensuring USB gadget modules are available..."
     modprobe dwc2 || true
     modprobe libcomposite || true
+    ensure_configfs
 
     local config_file="/boot/firmware/config.txt"
     [[ -f "${config_file}" ]] || config_file="/boot/config.txt"

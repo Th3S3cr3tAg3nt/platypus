@@ -33,14 +33,21 @@ On the Raspberry Pi:
 
    `install.sh` adds this line automatically. A `dtoverlay=dwc2` line inside `[cm4]`, `[cm5]`, or `[pi5]` does **not** apply to a Pi Zero and will not enable USB device mode.
 3. Do **not** use the legacy `g_ether` module in `cmdline.txt`. It conflicts with configfs gadgets. Remove `modules-load=dwc2,g_ether` if present.
-4. Reboot after running `install.sh` or changing `config.txt`/`cmdline.txt`. Without this reboot, `platypus gadget list` will report `UDCs: (none detected)`.
-5. Run gadget commands as `root` (or with `sudo`) because configfs is root-owned. `platypus status` and `platypus gadget list` are safe to run as a normal user.
+4. `configfs` must be mounted at `/sys/kernel/config` and `libcomposite` loaded so `/sys/kernel/config/usb_gadget` exists. `install.sh` adds a `libcomposite` entry to `/etc/modules` and a `configfs` mount to `/etc/fstab`, then mounts it immediately. On an existing install, run:
+   ```bash
+   sudo modprobe libcomposite
+   sudo mount -t configfs none /sys/kernel/config
+   ```
+5. Reboot after running `install.sh` or changing `config.txt`/`cmdline.txt`. Without this reboot, `platypus gadget list` will report `UDCs: (none detected)`.
+6. Run gadget commands as `root` (or with `sudo`) because configfs is root-owned. `platypus status` and `platypus gadget list` are safe to run as a normal user.
 
-Verify the controller is visible:
+Verify the controller and configfs root are visible:
 
 ```bash
 ls /sys/class/udc
 # e.g. 20980000.usb
+sudo ls /sys/kernel/config/usb_gadget
+# e.g. functions  configs  udc
 ```
 
 ## Supported functions
@@ -162,6 +169,7 @@ Tests use `MemoryFS`, an in-memory adapter that records operations and can simul
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `no USB device controller found` | `dtoverlay=dwc2` missing or not rebooted | Add the overlay under `[all]`, reboot, check `/sys/class/udc` |
+| `configfs root is unavailable: /sys/kernel/config/usb_gadget` | configfs not mounted or `libcomposite` not loaded | `sudo modprobe libcomposite && sudo mount -t configfs none /sys/kernel/config`; re-run `sudo ./install.sh` to persist across reboots |
 | `dtoverlay=dwc2` appears in `config.txt` but no UDC | Overlay is inside a conditional section (e.g. `[cm5]`, `[cm4]`, `[pi5]`) that does not apply to your board | Move/add `dtoverlay=dwc2` under `[all]` and reboot. Note that `[cm5]` lines such as `dtoverlay=dwc2,dr_mode=host` do **not** enable gadget mode on a Pi Zero. |
 | `could not bind ... resource busy` | Another gadget owns the UDC | `sudo platypus gadget teardown`, or remove leftover gadget dirs |
 | `backing file does not exist` | Storage profile without an image | Create `/opt/platypus/state/arming.img` |
