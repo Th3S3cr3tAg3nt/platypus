@@ -225,7 +225,7 @@ class GadgetManager:
                 strict=spec.strict_validation,
             )
             self.fs.symlink(
-                f"functions/{function_name}",
+                f"{gadget}/functions/{function_name}",
                 f"{config}/{function_name}",
             )
 

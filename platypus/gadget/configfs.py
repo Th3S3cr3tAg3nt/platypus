@@ -108,7 +108,13 @@ class ConfigFS:
         return self._path(path).read_bytes()
 
     def symlink(self, target: str, link: PathLike) -> None:
-        self._path(link).symlink_to(target)
+        target_path = Path(target)
+        if not target_path.is_absolute():
+            # Root-relative targets from the manager must be made absolute;
+            # a relative symlink would resolve against the link's own
+            # directory (configs/c.1), where the function does not exist.
+            target_path = self._path(target)
+        self._path(link).symlink_to(target_path)
 
     def unlink(self, path: PathLike) -> None:
         self._path(path).unlink()
