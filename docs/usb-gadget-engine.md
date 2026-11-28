@@ -24,13 +24,14 @@ This works on a **Raspberry Pi Zero W v1.1** running 32-bit Raspberry Pi OS Lite
 On the Raspberry Pi:
 
 1. Use Raspberry Pi OS Lite (Bookworm or later).
-2. Ensure `/boot/firmware/config.txt` contains:
+2. Ensure `/boot/firmware/config.txt` contains this line in the **global section or `[all]`**:
 
    ```text
+   [all]
    dtoverlay=dwc2
    ```
 
-   `install.sh` adds this line automatically.
+   `install.sh` adds this line automatically. A `dtoverlay=dwc2` line inside `[cm4]`, `[cm5]`, or `[pi5]` does **not** apply to a Pi Zero and will not enable USB device mode.
 3. Do **not** use the legacy `g_ether` module in `cmdline.txt`. It conflicts with configfs gadgets. Remove `modules-load=dwc2,g_ether` if present.
 4. Reboot after running `install.sh` or changing `config.txt`/`cmdline.txt`. Without this reboot, `platypus gadget list` will report `UDCs: (none detected)`.
 5. Run gadget commands as `root` (or with `sudo`) because configfs is root-owned. `platypus status` and `platypus gadget list` are safe to run as a normal user.
@@ -160,7 +161,8 @@ Tests use `MemoryFS`, an in-memory adapter that records operations and can simul
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `no USB device controller found` | `dtoverlay=dwc2` missing or not rebooted | Add the overlay, reboot, check `/sys/class/udc` |
+| `no USB device controller found` | `dtoverlay=dwc2` missing or not rebooted | Add the overlay under `[all]`, reboot, check `/sys/class/udc` |
+| `dtoverlay=dwc2` appears in `config.txt` but no UDC | Overlay is inside a conditional section (e.g. `[cm5]`, `[cm4]`, `[pi5]`) that does not apply to your board | Move/add `dtoverlay=dwc2` under `[all]` and reboot. Note that `[cm5]` lines such as `dtoverlay=dwc2,dr_mode=host` do **not** enable gadget mode on a Pi Zero. |
 | `could not bind ... resource busy` | Another gadget owns the UDC | `sudo platypus gadget teardown`, or remove leftover gadget dirs |
 | `backing file does not exist` | Storage profile without an image | Create `/opt/platypus/state/arming.img` |
 | Host sees nothing after `apply` | USB re-enumeration taking time | Replug or wait a few seconds; check `dmesg` |

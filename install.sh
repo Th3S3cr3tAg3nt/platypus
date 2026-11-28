@@ -139,12 +139,43 @@ enable_modules() {
     local config_file="/boot/firmware/config.txt"
     [[ -f "${config_file}" ]] || config_file="/boot/config.txt"
     if [[ -f "${config_file}" ]]; then
-        if ! grep -q '^dtoverlay=dwc2' "${config_file}"; then
-            log "Adding dtoverlay=dwc2 to ${config_file}"
-            echo "dtoverlay=dwc2" >> "${config_file}"
+        # Only an overlay in the global section or [all] applies to a Pi Zero.
+        # A line like 'dtoverlay=dwc2,dr_mode=host' under [cm5] must not be
+        # mistaken for an enabled gadget overlay.
+        local already_enabled
+        already_enabled="$(awk '
+            /^\[/ { section=$0; next }
+            /^dtoverlay=dwc2([,[:space:]]|$)/ {
+                if (section == "" || section == "[all]") found=1
+            }
+            END { print found+0 }
+        ' "${config_file}")"
+
+        if [[ "${already_enabled}" == "1" ]]; then
+            log "dtoverlay=dwc2 already enabled in ${config_file}"
+        else
+            log "Adding dtoverlay=dwc2 to ${config_file} under [all]"
+            local tmp
+            tmp="$(mktemp)"
+            awk '
+                { print }
+                /^\[all\][[:space:]]*$/ && !inserted {
+                    print "dtoverlay=dwc2"
+                    inserted=1
+                }
+                END {
+                    if (!inserted) {
+                        print ""
+                        print "[all]"
+                        print "dtoverlay=dwc2"
+                    }
+                }
+            ' "${config_file}" > "${tmp}"
+            cat "${tmp}" > "${config_file}"
+            rm -f "${tmp}"
         fi
     else
-        warn "Could not find config.txt; add 'dtoverlay=dwc2' manually."
+        warn "Could not find config.txt; add 'dtoverlay=dwc2' manually under [all]."
     fi
 
     # g_ether is the legacy gadget driver and conflicts with configfs gadgets.
