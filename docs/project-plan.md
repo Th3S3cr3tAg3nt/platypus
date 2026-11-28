@@ -92,7 +92,7 @@ platypus/
 - Project plan + architecture docs
 
 ### Phase 1 – USB Gadget Engine
-> Status: implemented in `platypus/gadget`; manual Raspberry Pi validation pending.
+> Status: implemented in `platypus/gadget`; installer verified on Pi Zero W. Final gadget-enumeration checks require a visible UDC after reboot.
 
 - Python helpers for configfs
 - Support for HID, RNDIS/ECM, Mass Storage, ACM
@@ -151,19 +151,24 @@ The install/update script clones or updates to the pinned `ref` and places or in
 
 ## 7. Getting Started (for contributors)
 
-1. Flash Raspberry Pi OS Lite to an SD card.
+1. Flash 32-bit Raspberry Pi OS Lite to an SD card (required for Pi Zero W v1.1).
 2. Boot the Pi Zero, enable SSH, connect to network.
-3. Clone the repository:
+3. Install `git` and clone the repository:
    ```bash
+   sudo apt update
+   sudo apt install -y git
    git clone https://github.com/Th3S3cr3tAg3nt/platypus.git
    cd platypus
    sudo ./install.sh
    ```
-4. Reboot and verify:
+4. Reboot. This is required before `/sys/class/udc` appears.
+5. Verify:
    ```bash
    platypus status
+   platypus gadget list
+   ls /sys/class/udc
    ```
-5. Begin implementing the gadget engine and mode loader.
+6. Begin implementing the gadget engine and mode loader.
 
 Development of pure-Python components can happen on any machine; gadget and Bluetooth features require real hardware.
 

@@ -2,6 +2,21 @@
 
 The Phase 1 gadget engine builds composite USB gadgets through Linux `configfs`. It is deliberately independent of the mode loader and payload runtime: Phase 2 will call the same API when booting an active mode.
 
+## Fresh install
+
+On a fresh Raspberry Pi OS Lite image, `git` is not installed by default. Install it before cloning:
+
+```bash
+sudo apt update
+sudo apt install -y git
+git clone https://github.com/Th3S3cr3tAg3nt/platypus.git
+cd platypus
+sudo ./install.sh
+sudo reboot
+```
+
+The reboot is required before the USB device controller appears.
+
 ## Hardware prerequisites
 
 This works on a **Raspberry Pi Zero W v1.1** running 32-bit Raspberry Pi OS Lite. That board is ARMv6, so use a 32-bit image; 64-bit images are not supported by the hardware. The Phase 1 core dependencies are just Python 3 and PyYAML, so the install stays small and avoids extension modules that are painful to build on ARMv6. The web UI stack is optional and deferred to Phase 4.
@@ -17,8 +32,8 @@ On the Raspberry Pi:
 
    `install.sh` adds this line automatically.
 3. Do **not** use the legacy `g_ether` module in `cmdline.txt`. It conflicts with configfs gadgets. Remove `modules-load=dwc2,g_ether` if present.
-4. Reboot after changing `config.txt` or `cmdline.txt`.
-5. Run gadget commands as `root` (or with `sudo`) because configfs is root-owned.
+4. Reboot after running `install.sh` or changing `config.txt`/`cmdline.txt`. Without this reboot, `platypus gadget list` will report `UDCs: (none detected)`.
+5. Run gadget commands as `root` (or with `sudo`) because configfs is root-owned. `platypus status` and `platypus gadget list` are safe to run as a normal user.
 
 Verify the controller is visible:
 

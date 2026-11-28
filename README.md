@@ -4,19 +4,24 @@
 
 Platypus brings Bash Bunny-style capabilities to the Raspberry Pi Zero family. It uses USB gadget mode to present multiple device functions (HID, Ethernet, mass storage, serial, etc.), supports DuckyScript and Python/Bash payloads, remembers modes across reboots, and exposes a web management interface over Bluetooth.
 
-> **Status**: Phase 1 – USB gadget engine implemented (hardware validation pending)  
+> **Status**: Phase 1 – USB gadget engine implemented; installer verified on Pi Zero W  
+> **Note**: USB gadget enumeration still requires a visible UDC after reboot  
 > **Hardware**: Raspberry Pi Zero / Zero W / Zero 2 W  
 > **Base OS**: Raspberry Pi OS Lite (recommended)
 
-## Quick Start (once implemented)
+## Quick Start
 
 ```bash
 # On a fresh Raspberry Pi OS Lite install
+sudo apt update
+sudo apt install -y git
 git clone https://github.com/Th3S3cr3tAg3nt/platypus.git
 cd platypus
 sudo ./install.sh
 sudo reboot
 ```
+
+Rebooting is required before the USB device controller (`/sys/class/udc`) appears.
 
 After reboot:
 

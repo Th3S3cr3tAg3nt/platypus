@@ -2,7 +2,7 @@
 
 A Bash Bunny–style multi-vector USB attack and automation platform built on the Raspberry Pi Zero (preferably Zero W / Zero 2 W).
 
-**Status**: Architecture only – not an implementation.
+**Status**: Phase 1 (USB gadget engine) implemented and installer verified on Pi Zero W; remaining phases are design-only. See [usb-gadget-engine.md](usb-gadget-engine.md) for the implemented engine.
 
 ---
 
