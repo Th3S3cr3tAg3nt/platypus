@@ -122,7 +122,18 @@ ready and before Bluetooth starts.
 ## Testing
 
 The mode loader, active pointer, orchestrator transitions, and CLI commands are
-covered by unit tests using an in-memory configfs adapter. Hardware validation
-on the Pi Zero W confirms `platypus mode list`, `mode set`, `mode show`,
-`mode apply`, and `platypus boot` work with the installed wrapper and systemd
-service.
+covered by unit tests using an in-memory configfs adapter (60 tests total).
+
+Hardware validation on the Pi Zero W v1.1 (kernel 6.18) confirmed:
+
+```text
+platypus mode list                 -> 9 modes discovered; arming marked active
+platypus mode show attack          -> HID + ECM, 1 queued payload, switch_to arming
+sudo platypus mode apply hid_ecm   -> /dev/hidg0 + /sys/class/net/usb0
+sudo platypus boot (arming)        -> mass_storage.usb0 via /opt/platypus/state/arming.img
+sudo platypus boot (attack)        -> queued payload reported; active switched to arming
+sudo systemctl start platypus-mode.service -> service active; gadget applied
+```
+
+All commands were run from `~` to verify the installed wrapper does not get
+shadowed by the `~/platypus` source checkout.

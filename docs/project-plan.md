@@ -102,7 +102,7 @@ platypus/
 - Test modes that only present one or two functions
 
 ### Phase 2 – Mode System & Orchestrator
-> Status: complete. YAML mode loading and validation, the `modes/active` pointer, `platypus mode` CLI commands, and a boot-time orchestrator are implemented in `platypus/modes` and `platypus/orchestrator.py`. The installer now enables `platypus-mode.service`. Payload execution is intentionally deferred to Phase 3; `platypus boot` parses and reports queued payloads. See [mode-system.md](mode-system.md).
+> Status: complete and hardware-validated. YAML mode loading and validation, the `modes/active` pointer, `platypus mode` CLI commands, and a boot-time orchestrator are implemented in `platypus/modes` and `platypus/orchestrator.py`. The installer now enables `platypus-mode.service`, verified with `systemctl start` on Pi Zero W v1.1. Payload execution is intentionally deferred to Phase 3; `platypus boot` parses and reports queued payloads. See [mode-system.md](mode-system.md).
 
 - YAML mode schema
 - `modes/active` mechanism with validated `mode set`
