@@ -25,7 +25,7 @@ def test_load_config_uses_embedded_defaults(tmp_path: Path):
     assert cfg.bluetooth.bridge == "br0"
     assert cfg.web.auth_enabled is True
     assert cfg.web.pin == "123456"
-    assert cfg.web_host() == "10.42.0.1"
+    assert cfg.web_host() == "0.0.0.0"
     assert cfg.web_url() == "http://10.42.0.1:8080/"
 
 

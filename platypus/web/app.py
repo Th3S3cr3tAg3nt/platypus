@@ -32,6 +32,7 @@ from ..payloads import (
     infer_payload_type,
     validate_script,
 )
+from ..wifi import WifiManager
 
 MAX_FILE_BYTES = 512 * 1024
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -142,6 +143,13 @@ def create_app(
         except Exception as exc:  # management UI must stay up if BlueZ is absent
             return [f"Bluetooth status unavailable: {exc}"]
 
+    def wifi_status() -> List[str]:
+        try:
+            # The PSK is an operator/CLI secret; never render it into the UI.
+            return WifiManager(cfg.wifi).status().render(show_psk=False).splitlines()
+        except Exception as exc:  # management UI must stay up without hostapd
+            return [f"Wi-Fi status unavailable: {exc}"]
+
     @app.get("/", response_class=HTMLResponse)
     async def dashboard(request: Request, _: None = Depends(require_auth)) -> HTMLResponse:
         return page(
@@ -149,6 +157,7 @@ def create_app(
             "dashboard.html",
             gadget=gadget_lines(),
             bluetooth=bluetooth_status(),
+            wifi=wifi_status(),
         )
 
     @app.get("/api/status")
@@ -161,12 +170,28 @@ def create_app(
             gadget = asdict(GadgetManager(install_root=cfg.root).status())
         except (GadgetError, OSError) as exc:
             gadget = {"error": str(exc)}
+        try:
+            wifi_snapshot = WifiManager(cfg.wifi).status()
+            wifi = {
+                "interface": wifi_snapshot.interface,
+                "ssid": wifi_snapshot.ssid,
+                "bridge": wifi_snapshot.bridge,
+                "bridge_address": wifi_snapshot.bridge_address,
+                "bridge_up": wifi_snapshot.bridge_up,
+                "hostapd_running": wifi_snapshot.hostapd_running,
+                "dhcp_running": wifi_snapshot.dhcp_running,
+                "security": wifi_snapshot.security,
+                "psk_configured": bool(wifi_snapshot.psk),
+            }
+        except Exception as exc:
+            wifi = {"error": str(exc)}
         return JSONResponse(
             {
                 "version": "management-1",
                 "active_mode": read_active_mode(modes_dir),
                 "gadget": gadget,
                 "bluetooth": bluetooth,
+                "wifi": wifi,
                 "web_url": cfg.web_url(),
             }
         )

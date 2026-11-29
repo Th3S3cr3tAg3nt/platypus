@@ -31,10 +31,26 @@ bluetooth:
   pin: "123456"          # Web UI PIN; change this
   web_port: 8080
 
+# Optional Wi-Fi AP fallback (manual via `platypus wifi start`):
+wifi:
+  enabled: true          # allowed on demand; the systemd unit stays disabled
+  interface: wlan0
+  bridge: br1            # isolated from the Bluetooth br0
+  address: 10.43.0.1/24
+  dhcp_start: 10.43.0.2
+  dhcp_end: 10.43.0.50
+  dhcp_netmask: 255.255.255.0
+  dhcp_lease: 24h
+  ssid: ""               # blank derives Platypus-AP-XXXX
+  psk: ""                # generated into config/config.yaml on first start
+  channel: 6
+  country: US
+  client_isolation: true
+
 # Optional web overrides (defaults live in platypus.config.WebConfig):
 # web:
 #   enabled: true
-#   host: auto           # auto binds to the Bluetooth bridge address
+#   host: 0.0.0.0        # one process serves Bluetooth and Wi-Fi AP clients
 #   port: 8080
 #   auth_enabled: true
 #   user: platypus

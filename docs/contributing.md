@@ -87,6 +87,12 @@ See [Payload Runtime](payload-runtime.md#duckyscript) for the statement list and
 helpers are reconnect fallbacks; stop `platypus-bluetooth.service` when testing
 is finished.
 
+If you exercise the optional [Wi-Fi AP](wifi-ap-fallback.md), start it only on
+demand with `sudo platypus wifi start`, join it with the passphrase printed by
+`sudo platypus wifi status`, and tear it down with `sudo platypus wifi stop`. Keep
+`wifi.service` disabled, change the default web PIN, and never test on an
+untrusted wired network because the UI binds to `0.0.0.0`.
+
 ---
 
 ## Adding a mode

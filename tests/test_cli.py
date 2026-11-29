@@ -287,3 +287,66 @@ def test_update_status_command(monkeypatch, tmp_path: Path, capsys):
     output = capsys.readouterr().out
     assert "External modules:" in output
     assert "placeholder disabled" in output
+
+
+def test_wifi_commands(monkeypatch, tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+    calls = []
+
+    class FakeManager:
+        def __init__(self, wifi_config):
+            self.config = wifi_config
+            self.config.psk = "stored-passphrase"
+
+        def status(self):
+            calls.append("status")
+            return type(
+                "Status",
+                (),
+                {
+                    "ssid": "Platypus-AP-TEST",
+                    "render": lambda self: "Wi-Fi AP: Platypus-AP-TEST\n  PSK: stored-passphrase",
+                },
+            )()
+
+        def ensure_psk(self, *, regenerate=False):
+            calls.append(("psk", regenerate))
+            return "stored-passphrase"
+
+        def set_psk(self, psk):
+            calls.append(("set", psk))
+            return psk
+
+        def start(self):
+            calls.append("start")
+            return self.status()
+
+        def stop(self):
+            calls.append("stop")
+
+    monkeypatch.setattr("platypus.cli.WifiManager", FakeManager)
+
+    assert main(["wifi", "status", "--root", str(root)]) == 0
+    assert "Platypus-AP-TEST" in capsys.readouterr().out
+
+    assert main(["wifi", "psk", "--root", str(root)]) == 0
+    assert capsys.readouterr().out.strip() == "stored-passphrase"
+
+    assert main(["wifi", "configure", "--psk", "new-passphrase", "--root", str(root)]) == 0
+    assert "new-passphrase" in capsys.readouterr().out
+
+    assert main(["wifi", "start", "--root", str(root)]) == 0
+    assert "Wi-Fi AP started" in capsys.readouterr().out
+
+    assert main(["wifi", "stop", "--root", str(root)]) == 0
+    assert "Wi-Fi AP stopped" in capsys.readouterr().out
+
+    assert calls == [
+        "status",
+        ("psk", False),
+        ("set", "new-passphrase"),
+        "status",
+        "start",
+        "status",
+        "stop",
+    ]

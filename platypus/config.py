@@ -7,6 +7,7 @@ self-contained while still allowing operators to change names, PINs and the
 Bluetooth network without editing Python.
 """
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Union
@@ -34,6 +35,21 @@ EMBEDDED_DEFAULTS: Dict[str, Any] = {
         "dhcp_lease": "24h",
         "dns_enabled": False,
         "web_port": 8080,
+    },
+    "wifi": {
+        "enabled": True,
+        "interface": "wlan0",
+        "bridge": "br1",
+        "address": "10.43.0.1/24",
+        "dhcp_start": "10.43.0.2",
+        "dhcp_end": "10.43.0.50",
+        "dhcp_netmask": "255.255.255.0",
+        "dhcp_lease": "24h",
+        "ssid": "",
+        "psk": "",
+        "channel": 6,
+        "country": "US",
+        "client_isolation": True,
     },
     # Web defaults live in WebConfig so legacy ``bluetooth.pin`` and
     # ``bluetooth.web_port`` overrides still take effect when no explicit
@@ -97,11 +113,38 @@ class BluetoothConfig:
 
 
 @dataclass
+class WifiConfig:
+    """Settings used by the optional Wi-Fi AP fallback."""
+
+    enabled: bool = True
+    interface: str = "wlan0"
+    bridge: str = "br1"
+    address: str = "10.43.0.1/24"
+    dhcp_start: str = "10.43.0.2"
+    dhcp_end: str = "10.43.0.50"
+    dhcp_netmask: str = "255.255.255.0"
+    dhcp_lease: str = "24h"
+    ssid: str = ""
+    psk: str = ""
+    channel: int = 6
+    country: str = "US"
+    client_isolation: bool = True
+    root: Path = field(init=False, default_factory=lambda: Path(DEFAULT_INSTALL_ROOT))
+    state_dir: Path = field(
+        init=False, default_factory=lambda: Path("/opt/platypus/state/wifi")
+    )
+
+    @property
+    def host(self) -> str:
+        return host_from_address(self.address)
+
+
+@dataclass
 class WebConfig:
     """Settings used by the management web server."""
 
     enabled: bool = True
-    host: str = "auto"
+    host: str = "0.0.0.0"
     port: int = 8080
     auth_enabled: bool = True
     user: str = "platypus"
@@ -115,11 +158,15 @@ class Config:
     root: Path = Path(DEFAULT_INSTALL_ROOT)
     raw: Dict[str, Any] = field(default_factory=lambda: dict(EMBEDDED_DEFAULTS))
     bluetooth: BluetoothConfig = field(default_factory=BluetoothConfig)
+    wifi: WifiConfig = field(default_factory=WifiConfig)
     web: WebConfig = field(default_factory=WebConfig)
 
     def __post_init__(self) -> None:
         self.root = Path(self.root)
-        self.bluetooth.state_dir = runtime_paths(self.root).bluetooth_dir
+        paths = runtime_paths(self.root)
+        self.bluetooth.state_dir = paths.bluetooth_dir
+        self.wifi.root = self.root
+        self.wifi.state_dir = paths.wifi_dir
         if self.web.port in (None, 0):
             self.web.port = self.bluetooth.web_port
 
@@ -132,7 +179,10 @@ class Config:
 
     def web_url(self) -> str:
         host = self.web_host()
-        display_host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
+        # 0.0.0.0 is a bind address, not a useful client URL.  Show the
+        # Bluetooth bridge address so the documented PAN URL still works while
+        # the same process also serves the Wi-Fi fallback subnet.
+        display_host = self.bluetooth.host if host in {"0.0.0.0", "::"} else host
         return f"http://{display_host}:{self.web.port}/"
 
 
@@ -154,6 +204,7 @@ def load_config(
 
     device = merged.get("device") or {}
     bluetooth = merged.get("bluetooth") or {}
+    wifi = merged.get("wifi") or {}
     web = merged.get("web") or {}
 
     return Config(
@@ -175,12 +226,52 @@ def load_config(
             dns_enabled=bool(bluetooth.get("dns_enabled", False)),
             web_port=int(bluetooth.get("web_port", 8080)),
         ),
+        wifi=WifiConfig(
+            enabled=bool(wifi.get("enabled", True)),
+            interface=str(wifi.get("interface", "wlan0")),
+            bridge=str(wifi.get("bridge", "br1")),
+            address=str(wifi.get("address", "10.43.0.1/24")),
+            dhcp_start=str(wifi.get("dhcp_start", "10.43.0.2")),
+            dhcp_end=str(wifi.get("dhcp_end", "10.43.0.50")),
+            dhcp_netmask=str(wifi.get("dhcp_netmask", "255.255.255.0")),
+            dhcp_lease=str(wifi.get("dhcp_lease", "24h")),
+            ssid=str(wifi.get("ssid", "") or ""),
+            psk=str(wifi.get("psk", "") or ""),
+            channel=int(wifi.get("channel", 6)),
+            country=str(wifi.get("country", "US") or "US"),
+            client_isolation=bool(wifi.get("client_isolation", True)),
+        ),
         web=WebConfig(
             enabled=bool(web.get("enabled", True)),
-            host=str(web.get("host", "auto") or "auto"),
+            host=str(web.get("host", "0.0.0.0") or "0.0.0.0"),
             port=int(web.get("port", bluetooth.get("web_port", 8080))),
             auth_enabled=bool(web.get("auth_enabled", True)),
             user=str(web.get("user", "platypus")),
             pin=str(web.get("pin", bluetooth.get("pin", "123456"))),
         ),
     )
+
+
+def save_config_value(
+    root: Union[str, Path], section: str, key: str, value: Any
+) -> Path:
+    """Persist one value in ``config/config.yaml`` with owner-only permissions."""
+
+    path = Path(root) / "config" / "config.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = _read_yaml(path)
+    current = data.get(section)
+    if current is None:
+        current = {}
+    if not isinstance(current, dict):
+        raise ValueError(f"config section {section!r} is not a mapping")
+    current[key] = value
+    data[section] = current
+
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(
+        yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8"
+    )
+    os.replace(temporary, path)
+    path.chmod(0o600)
+    return path

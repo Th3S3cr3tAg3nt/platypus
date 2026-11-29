@@ -58,6 +58,7 @@ install_system_packages() {
         bluetooth \
         libbluetooth-dev \
         dnsmasq \
+        hostapd \
         iproute2 \
         iptables \
         curl \
@@ -68,7 +69,7 @@ install_system_packages() {
 
 create_directories() {
     log "Creating directory structure under ${INSTALL_ROOT}..."
-    mkdir -p "${INSTALL_ROOT}"/{bin,config,modes,payloads/{ducky,python,bash},state/loot,systemd,third_party,web}
+    mkdir -p "${INSTALL_ROOT}"/{bin,config,modes,payloads/{ducky,python,bash},state/loot,state/wifi,systemd,third_party,web}
     # Copy or link current repo content
     rsync -a --exclude='.git' --exclude='state' "${REPO_DIR}/" "${INSTALL_ROOT}/" || {
         # Fallback if rsync not available
@@ -264,6 +265,26 @@ StandardError=journal
 WantedBy=multi-user.target
 EOF
 
+    log "Installing the optional Wi-Fi AP systemd unit (left disabled)..."
+    cat > /etc/systemd/system/platypus-wifi.service << EOF
+[Unit]
+Description=Platypus Wi-Fi AP Fallback
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=${INSTALL_ROOT}
+ExecStart=/usr/local/bin/platypus wifi start --root ${INSTALL_ROOT}
+ExecStop=/usr/local/bin/platypus wifi stop --root ${INSTALL_ROOT}
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
     systemctl daemon-reload
     systemctl enable platypus-mode.service
     systemctl enable platypus-bluetooth.service
@@ -275,6 +296,13 @@ process_deps() {
         if ! "${INSTALL_ROOT}/venv/bin/python" -m platypus update --root "${INSTALL_ROOT}"; then
             warn "Some external modules failed to update; continuing with installed code."
         fi
+    fi
+}
+
+configure_wifi() {
+    log "Ensuring a per-device Wi-Fi AP passphrase exists..."
+    if ! "${INSTALL_ROOT}/venv/bin/python" -m platypus wifi configure --root "${INSTALL_ROOT}" >/dev/null; then
+        warn "Could not generate the Wi-Fi passphrase; run 'platypus wifi configure' later."
     fi
 }
 
@@ -290,6 +318,7 @@ print_final_message() {
     echo "  5. sudo platypus boot --no-payloads"
     echo "  6. platypus bluetooth status"
     echo "  7. sudo systemctl start platypus-bluetooth.service"
+    echo "  8. sudo platypus wifi status   # on-demand AP fallback"
     echo
     echo "Documentation: ${INSTALL_ROOT}/docs/"
     echo
@@ -324,5 +353,6 @@ setup_modes
 enable_modules
 install_systemd_units
 process_deps
+configure_wifi
 
 print_final_message

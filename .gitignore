@@ -28,3 +28,4 @@ third_party/*
 *.pem
 .env
 config/local.yaml
+config/config.yaml

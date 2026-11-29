@@ -43,7 +43,7 @@ has not published a numbered release yet, so all work is tracked under
 - Documentation gained a Phase 4 Bluetooth management guide and updated
   mode/payload validation guidance for safe hardware testing.
 
-### Added — Phase 5 (in progress)
+### Added — Phase 5 (complete, hardware-validated)
 
 - `platypus update` with `--dry-run`, `--status` and `--module`: parses
   `deps.yaml`, caches checkouts under `third_party/`, pins refs, syncs content
@@ -59,10 +59,19 @@ has not published a numbered release yet, so all work is tracked under
   `network_inventory.py`, `system_inventory.sh` and a DuckyScript examples
   README. None of the shipped safe examples types HID keystrokes.
 - Contributor guide, PR/release checklists and this changelog.
+- Optional Wi-Fi AP fallback management channel following the manual, isolated
+  decisions: `platypus wifi status|configure|psk|start|stop` runs a WPA2-PSK
+  `hostapd` AP and DHCP-only `dnsmasq` on a separate `br1` (`10.43.0.1/24`) with
+  no route or NAT to Bluetooth `br0`. The per-device passphrase is generated
+  into `config/config.yaml`, the systemd unit is installed but disabled, and
+  web state under `PLATYPUS_WIFI_STATE_DIR` is isolated in `state/wifi/`.
+- The web UI now binds to `0.0.0.0` so one Uvicorn process serves both PAN and
+  AP clients; `/api/status` reports only `wifi.psk_configured`, never the secret.
 
-### Planned — Phase 5
+### Changed — Phase 5
 
-- Optional Wi-Fi AP fallback management channel (awaiting design decisions).
+- The management web UI host default changed from the Bluetooth bridge address
+  to `0.0.0.0`; restrict `web.host` if the Pi has an untrusted wired network.
 
 ---
 

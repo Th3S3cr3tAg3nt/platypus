@@ -66,8 +66,24 @@ sudo platypus update               # fetch pinned modules and install enabled pi
 platypus state                     # show state/loot/log/PID locations and env overrides
 ```
 
+An optional, isolated Wi-Fi AP gives a second way to reach the same UI when
+Bluetooth PAN is unavailable. It is manual and disabled by default:
+
+```bash
+sudo platypus wifi configure         # generate the per-device WPA2 passphrase
+sudo platypus wifi status            # show SSID, bridge state and passphrase
+sudo platypus wifi start             # br1 10.43.0.1/24 + hostapd + DHCP
+sudo platypus wifi stop              # tear it all down
+```
+
+The AP is on its own subnet with no route to Bluetooth `br0`. One web process
+binds to `0.0.0.0`, so `http://10.42.0.1:8080/` (PAN) and
+`http://10.43.0.1:8080/` (AP) serve the same UI. Change the default web PIN
+before deployment and do not expose the Pi to an untrusted wired network.
+
 See [External Modules](docs/external-modules.md),
-[Read-Only Root](docs/read-only-root.md) and
+[Read-Only Root](docs/read-only-root.md),
+[Wi-Fi AP Fallback](docs/wifi-ap-fallback.md) and
 [Contributing](docs/contributing.md).
 
 ## Documentation
@@ -78,6 +94,7 @@ See [External Modules](docs/external-modules.md),
 - [Mode System](docs/mode-system.md)
 - [Payload Runtime](docs/payload-runtime.md)
 - [Bluetooth Management](docs/bluetooth-management.md)
+- [Wi-Fi AP Fallback](docs/wifi-ap-fallback.md)
 - [External Modules](docs/external-modules.md)
 - [Read-Only Root](docs/read-only-root.md)
 - [Contributing](docs/contributing.md)

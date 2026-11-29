@@ -5,7 +5,14 @@ import pytest
 from platypus.config import load_config
 from platypus.gadget.functions import FunctionRequest, validate_request
 from platypus.payloads import PayloadContext
-from platypus.paths import ENV_ARMING, ENV_BLUETOOTH, ENV_LOOT, ENV_STATE, runtime_paths
+from platypus.paths import (
+    ENV_ARMING,
+    ENV_BLUETOOTH,
+    ENV_LOOT,
+    ENV_STATE,
+    ENV_WIFI,
+    runtime_paths,
+)
 
 
 def test_default_paths_are_under_install_root(tmp_path: Path):
@@ -14,6 +21,7 @@ def test_default_paths_are_under_install_root(tmp_path: Path):
     assert paths.state_dir == tmp_path / "state"
     assert paths.loot_dir == tmp_path / "state" / "loot"
     assert paths.bluetooth_dir == tmp_path / "state" / "bluetooth"
+    assert paths.wifi_dir == tmp_path / "state" / "wifi"
     assert paths.log_file == tmp_path / "state" / "platypus.log"
     assert paths.led_file == tmp_path / "state" / "led"
     assert paths.arming_image == tmp_path / "state" / "arming.img"
@@ -44,6 +52,7 @@ def test_prepare_creates_all_runtime_directories(tmp_path: Path):
         paths.state_dir,
         paths.loot_dir,
         paths.bluetooth_dir,
+        paths.wifi_dir,
         paths.led_file.parent,
         paths.arming_image.parent,
     ):
@@ -54,10 +63,12 @@ def test_config_uses_overridden_bluetooth_state_dir(monkeypatch, tmp_path: Path)
     state = tmp_path / "run" / "state"
     monkeypatch.setenv(ENV_STATE, str(state))
     monkeypatch.setenv(ENV_BLUETOOTH, str(tmp_path / "bt-state"))
+    monkeypatch.setenv(ENV_WIFI, str(tmp_path / "wifi-state"))
 
     config = load_config(tmp_path)
 
     assert config.bluetooth.state_dir == tmp_path / "bt-state"
+    assert config.wifi.state_dir == tmp_path / "wifi-state"
 
 
 def test_payload_context_uses_overridden_loot_and_led_paths(monkeypatch, tmp_path: Path):

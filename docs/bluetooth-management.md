@@ -38,7 +38,9 @@ sudo platypus bluetooth untrust AA:BB:CC:DD:EE:FF  # remove that trust
 ```
 
 `bluetooth start` is what `platypus-bluetooth.service` runs. The bind host
-defaults to the bridge address and can be overridden with `--host`.
+defaults to `0.0.0.0` so the same process also serves the Wi-Fi AP fallback;
+use `--host` to restrict it to one address. The PAN URL below still uses the
+bridge address.
 
 ## Web UI
 
@@ -139,7 +141,7 @@ bluetooth:
   web_port: 8080
 web:
   enabled: true
-  host: auto
+  host: 0.0.0.0
   port: 8080
   auth_enabled: true
   user: platypus
@@ -177,7 +179,9 @@ functions the active mode selected.
 
 ## Security Notes
 
-- The web server binds to the Bluetooth bridge by default, not `0.0.0.0`.
+- The web server binds to `0.0.0.0` by default so the same UI also serves the
+  optional [Wi-Fi AP fallback](wifi-ap-fallback.md). Restrict `web.host` if the
+  Pi has an untrusted wired network.
 - The headless `bt-agent` auto-authorizes PAN service requests from **paired**
   devices only; it does not bypass pairing or expose the web UI. Explicit Pi-side
   trust is still available with `platypus bluetooth trust <MAC>`.
@@ -222,7 +226,7 @@ functions the active mode selected.
 
 Unit tests cover config merging, adapter/PAN command sequences, status parsing,
 Basic auth, mode and payload editing, path-traversal rejection, loot download,
-payload execution, Bluetooth device trust, update/deps, runtime paths and CLI dispatch (142 tests after Phase 5 items 1–4).
+payload execution, Bluetooth device trust, update/deps, runtime paths and CLI dispatch (154 tests after Phase 5).
 
 Hardware validation on the Pi Zero W v1.1 (32-bit OS Lite, kernel 6.18) confirmed:
 

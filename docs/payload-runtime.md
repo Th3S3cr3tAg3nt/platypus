@@ -154,7 +154,7 @@ extension-only DuckyScript examples and how to validate them.
 
 The runtime is covered by unit tests for parsing, HID reports, extensions,
 context helpers, runners, failure handling, orchestrator integration and CLI
-commands (142 tests after Phase 5 items 1–4).
+commands (154 tests after Phase 5).
 
 Hardware validation on the Pi Zero W v1.1 (kernel 6.18) confirmed:
 

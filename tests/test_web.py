@@ -8,7 +8,7 @@ pytest.importorskip("jinja2")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from platypus.config import load_config  # noqa: E402
+from platypus.config import load_config, save_config_value  # noqa: E402
 from platypus.payloads import PayloadResult  # noqa: E402
 from platypus.web.app import create_app  # noqa: E402
 
@@ -31,6 +31,30 @@ def test_web_requires_basic_auth(client):
     assert web.get("/").status_code == 401
     assert web.get("/", auth=("platypus", "wrong")).status_code == 401
     assert web.get("/api/status", auth=AUTH).status_code == 200
+
+
+def test_api_status_includes_wifi_without_exposing_psk(client):
+    web, root = client
+
+    payload = web.get("/api/status", auth=AUTH).json()
+
+    assert "wifi" in payload
+    assert "psk" not in payload["wifi"]
+
+
+def test_dashboard_does_not_leak_wifi_psk(client):
+    web, root = client
+    secret = "super-secret-wifi-passphrase"
+    save_config_value(root, "wifi", "psk", secret)
+    app = create_app(load_config(root))
+    web = TestClient(app)
+
+    dashboard = web.get("/", auth=AUTH)
+
+    assert dashboard.status_code == 200
+    assert secret not in dashboard.text
+    assert "PSK       : configured" in dashboard.text
+    assert "psk" not in web.get("/api/status", auth=AUTH).json()["wifi"]
 
 
 def test_pages_render(client):

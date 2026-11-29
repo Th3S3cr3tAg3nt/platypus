@@ -2,7 +2,7 @@
 
 A Bash Bunny–style multi-vector USB attack and automation platform built on the Raspberry Pi Zero (preferably Zero W / Zero 2 W).
 
-**Status**: Phases 0–4 complete and verified on Pi Zero W v1.1 (kernel 6.18); Phase 5 is in progress (updates, runtime paths, examples and contributor docs implemented; Wi-Fi AP fallback pending decisions). See [usb-gadget-engine.md](usb-gadget-engine.md), [mode-system.md](mode-system.md), [payload-runtime.md](payload-runtime.md), [bluetooth-management.md](bluetooth-management.md), [external-modules.md](external-modules.md) and [read-only-root.md](read-only-root.md) for the implemented layers.
+**Status**: Phases 0–5 complete and verified on Pi Zero W v1.1 (kernel 6.18). See [usb-gadget-engine.md](usb-gadget-engine.md), [mode-system.md](mode-system.md), [payload-runtime.md](payload-runtime.md), [bluetooth-management.md](bluetooth-management.md), [external-modules.md](external-modules.md), [read-only-root.md](read-only-root.md) and [wifi-ap-fallback.md](wifi-ap-fallback.md) for the implemented layers.
 
 ---
 
@@ -175,11 +175,12 @@ Implemented in `platypus/bluetooth` and `platypus/web`. On boot (or on demand) t
 
 1. Brings up `hci0`, sets the stable name `Platypus-XXXX`, and enables page/inquiry scan.
 2. Creates bridge `br0` (10.42.0.1/24), registers a BlueZ NAP server via `bt-network`, and starts `dnsmasq` for DHCP on that bridge only (DNS off by default to avoid port 53 conflicts).
-3. Runs the FastAPI UI with Uvicorn bound to the bridge address, not `0.0.0.0`.
+3. Runs the FastAPI UI with Uvicorn bound to `0.0.0.0` so the same process also
+   serves the optional Wi-Fi AP fallback. Basic auth still applies.
 
 ### Web UI Capabilities (Minimum Viable)
 
-- View status: active mode, USB gadget, Bluetooth/PAN state.
+- View status: active mode, USB gadget, Bluetooth/PAN state and Wi-Fi AP state.
 - Change the active mode for the next boot (no automatic reboot or gadget teardown).
 - Upload, edit and delete modes and payloads; DuckyScript and YAML are validated before save.
 - Run payloads with visible output/action reporting.
@@ -187,6 +188,16 @@ Implemented in `platypus/bluetooth` and `platypus/web`. On boot (or on demand) t
 - HTTP Basic authentication with configurable user/PIN and path allowlists.
 
 **Fallback**: the CLI remains available over serial/SSH; `platypus bluetooth web --host 127.0.0.1` can run the UI locally for validation.
+
+## 7b. Wi-Fi AP Fallback
+
+Implemented in `platypus/wifi` as an on-demand, isolated management network.
+`platypus wifi start` creates `br1` (`10.43.0.1/24`), starts WPA2-PSK
+`hostapd` on `wlan0` and a DHCP-only `dnsmasq`, and stops/reverses them with
+`platypus wifi stop`. No NAT, DNS or forwarding connects `br1` to `br0`. The
+per-device passphrase is generated into `config/config.yaml` and shown by
+`platypus wifi status`; the systemd unit is installed but disabled. See
+[wifi-ap-fallback.md](wifi-ap-fallback.md).
 
 ---
 
@@ -197,6 +208,7 @@ Implemented in `platypus/bluetooth` and `platypus/web`. On boot (or on demand) t
 | `platypus-early.service`   | Load modules, mount payload partition if needed     | Very early |
 | `platypus-mode.service`    | Read active mode, configure gadgets, start payloads | Critical path |
 | `platypus-bluetooth.service` | Bring up Bluetooth PAN + web UI (`platypus bluetooth start`) | Implemented; runs in parallel |
+| `platypus-wifi.service`      | One-shot Wi-Fi AP fallback (`platypus wifi start`)           | Installed but disabled (manual) |
 | `platypus-watchdog` (opt.) | Monitor for mode-switch requests or failed payloads | Optional |
 
 Most conventional network services remain disabled until a mode explicitly enables them.
@@ -207,7 +219,8 @@ Most conventional network services remain disabled until a mode explicitly enabl
 
 - Root filesystem can be made mostly read-only; only `/opt/platypus/state` and a small config area are writable.
 - Clear privilege boundaries for payloads.
-- Bluetooth PAN is isolated: `dnsmasq` binds only to `br0`, the web UI binds only to the bridge IP, and no NAT/default route is installed.
+- Bluetooth PAN is isolated: `dnsmasq` binds only to `br0` and no NAT/default route is installed. The web UI binds to `0.0.0.0` so the optional AP can reach it; protect it with Basic auth and restrict `web.host` on untrusted networks.
+- The Wi-Fi AP is isolated on `br1` (`10.43.0.1/24`) with its own DHCP-only `dnsmasq` and WPA2-PSK client isolation; there is no route or NAT between `br1` and `br0`.
 - Easy “arming” mode that presents as ordinary mass storage containing documentation and the mode editor.
 - All mode and payload files remain plain text so they can be edited by mounting the SD card or via the web UI.
 
@@ -218,7 +231,7 @@ Most conventional network services remain disabled until a mode explicitly enabl
 - Python plugin API for new USB functions or payload types.
 - LED / status abstraction (GPIO or WS2812 on supported boards).
 - Simple physical “switch” emulation via a GPIO button **or** via the web UI (write new active mode + reboot).
-- Future possibilities: Wi-Fi AP as secondary management channel, Cloud C2-style callbacks, etc.
+- Future possibilities: Cloud C2-style callbacks, additional management transports, etc. The Wi-Fi AP fallback is implemented (see [wifi-ap-fallback.md](wifi-ap-fallback.md)).
 
 ---
 
@@ -230,7 +243,7 @@ Most conventional network services remain disabled until a mode explicitly enabl
 | Language             | Python 3 core + DuckyScript interpreter     | Rapid development, easy payload authoring      |
 | Mode storage         | Plain text / YAML files                     | Fully human-editable, no database required     |
 | Mode switching       | Write `active` + reboot                     | Cleanest USB re-enumeration                    |
-| Management           | Bluetooth PAN + web UI                      | No extra radio or cable needed                 |
+| Management           | Bluetooth PAN + web UI; optional Wi-Fi AP   | No cable needed; AP is an isolated manual fallback |
 | USB                  | configfs + Python helpers                   | Full control, multi-function composites        |
 | Payloads             | DuckyScript + Python + shell                | Maximum compatibility with existing ecosystem  |
 
@@ -243,7 +256,7 @@ Most conventional network services remain disabled until a mode explicitly enabl
 | Multi-function USB gadget      | Yes                 | Ethernet only          | Yes (configurable)             |
 | Mode / switch system           | Hardware switch     | N/A                    | File-based + reboot            |
 | DuckyScript                    | Native              | No                     | First-class Python interpreter |
-| Management interface           | None (payload only) | None                   | Bluetooth web UI               |
+| Management interface           | None (payload only) | None                   | Bluetooth web UI + optional AP |
 | Base hardware                  | Custom              | Pi Zero                | Pi Zero / Zero W / Zero 2 W    |
 | Human-editable configs         | Limited             | N/A                    | Primary design goal            |
 

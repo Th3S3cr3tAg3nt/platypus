@@ -38,6 +38,7 @@ from .payloads import (
 )
 from .web.errors import WebError
 from .web.server import serve
+from .wifi import WifiError, WifiManager
 
 
 def _arg_id(value: str) -> int:
@@ -186,6 +187,61 @@ def cmd_update(args: argparse.Namespace) -> int:
         return _handle_error(exc)
     print(result.render())
     return 0 if result.ok else 1
+
+
+def _wifi_manager(args: argparse.Namespace) -> WifiManager:
+    return WifiManager(_config_for(args).wifi)
+
+
+def cmd_wifi_status(args: argparse.Namespace) -> int:
+    try:
+        print(_wifi_manager(args).status().render())
+    except (WifiError, OSError) as exc:
+        return _handle_error(exc)
+    return 0
+
+
+def cmd_wifi_configure(args: argparse.Namespace) -> int:
+    manager = _wifi_manager(args)
+    try:
+        psk = (
+            manager.set_psk(args.psk)
+            if getattr(args, "psk", None)
+            else manager.ensure_psk(regenerate=getattr(args, "regenerate", False))
+        )
+        status = manager.status()
+    except (WifiError, OSError) as exc:
+        return _handle_error(exc)
+    print(f"Wi-Fi SSID: {status.ssid}")
+    print(f"WPA2-PSK  : {psk}")
+    return 0
+
+
+def cmd_wifi_psk(args: argparse.Namespace) -> int:
+    try:
+        print(_wifi_manager(args).ensure_psk())
+    except (WifiError, OSError) as exc:
+        return _handle_error(exc)
+    return 0
+
+
+def cmd_wifi_start(args: argparse.Namespace) -> int:
+    try:
+        status = _wifi_manager(args).start()
+    except (WifiError, OSError) as exc:
+        return _handle_error(exc)
+    print("Wi-Fi AP started")
+    print(status.render())
+    return 0
+
+
+def cmd_wifi_stop(args: argparse.Namespace) -> int:
+    try:
+        _wifi_manager(args).stop()
+    except (WifiError, OSError) as exc:
+        return _handle_error(exc)
+    print("Wi-Fi AP stopped")
+    return 0
 
 
 def cmd_boot(args: argparse.Namespace) -> int:
@@ -587,6 +643,33 @@ def build_parser() -> argparse.ArgumentParser:
     _add_root_argument(bluetooth_untrust)
     bluetooth_untrust.set_defaults(handler=cmd_bluetooth_trust, trusted=False)
 
+    wifi = sub.add_parser("wifi", help="Optional Wi-Fi AP fallback")
+    wifi_sub = wifi.add_subparsers(dest="wifi_command")
+
+    wifi_status = wifi_sub.add_parser("status", help="Show AP/bridge/DHCP status")
+    _add_root_argument(wifi_status)
+    wifi_status.set_defaults(handler=cmd_wifi_status)
+
+    wifi_configure = wifi_sub.add_parser("configure", help="Generate or set the WPA2 passphrase")
+    wifi_configure.add_argument("--psk", default=None, help="explicit 8-63 character passphrase")
+    wifi_configure.add_argument(
+        "--regenerate", action="store_true", help="replace the stored passphrase"
+    )
+    _add_root_argument(wifi_configure)
+    wifi_configure.set_defaults(handler=cmd_wifi_configure)
+
+    wifi_psk = wifi_sub.add_parser("psk", help="Print the stored WPA2 passphrase")
+    _add_root_argument(wifi_psk)
+    wifi_psk.set_defaults(handler=cmd_wifi_psk)
+
+    wifi_start = wifi_sub.add_parser("start", help="Start the AP on its isolated bridge")
+    _add_root_argument(wifi_start)
+    wifi_start.set_defaults(handler=cmd_wifi_start)
+
+    wifi_stop = wifi_sub.add_parser("stop", help="Stop the AP and remove its bridge")
+    _add_root_argument(wifi_stop)
+    wifi_stop.set_defaults(handler=cmd_wifi_stop)
+
     return parser
 
 
@@ -600,7 +683,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_status(args)
     if args.command == "boot":
         return cmd_boot(args)
-    if args.command in {"gadget", "mode", "payload", "bluetooth", "state", "update"}:
+    if args.command in {"gadget", "mode", "payload", "bluetooth", "wifi", "state", "update"}:
         handler: Any = getattr(args, "handler", None)
         if handler is None:
             parser.parse_args([args.command, "--help"])

@@ -137,16 +137,16 @@ with the laptop untrusted on the Pi, Ubuntu GNOME GUI tethering, and a clean
 [bluetooth-management.md](bluetooth-management.md).
 
 ### Phase 5 – Polish & Ecosystem
-> Status: in progress. Systemd units, `platypus update`/`deps.yaml`, runtime path
-> overrides, safe example payloads and contributor documentation are implemented.
-> The Wi-Fi AP fallback is still a design decision.
+> Status: complete and hardware-validated. All items below are implemented; the
+> Wi-Fi AP follows the manual, isolated, WPA2-PSK decisions recorded in
+> [wifi-ap-fallback.md](wifi-ap-fallback.md).
 
 - systemd units (complete from Phases 2 and 4)
 - `platypus update` with dry-run/status/module filtering and real `deps.yaml` processing — see [external-modules.md](external-modules.md)
 - Runtime path overrides and `platypus state` for read-only-root installs — see [read-only-root.md](read-only-root.md)
 - Example payloads that mirror common Bash Bunny use cases with safe LED/LOOT variants
 - Documentation and contribution guide — see [contributing.md](contributing.md)
-- Optional Wi-Fi AP fallback management channel (awaiting decisions)
+- Optional Wi-Fi AP fallback management channel on isolated `br1`/`10.43.0.1/24`, with per-device WPA2-PSK and a single web process on `0.0.0.0`
 
 ---
 

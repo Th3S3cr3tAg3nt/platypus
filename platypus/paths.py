@@ -16,10 +16,19 @@ ENV_STATE = "PLATYPUS_STATE_DIR"
 ENV_LOOT = "PLATYPUS_LOOT_DIR"
 ENV_LOG = "PLATYPUS_LOG_FILE"
 ENV_BLUETOOTH = "PLATYPUS_BLUETOOTH_STATE_DIR"
+ENV_WIFI = "PLATYPUS_WIFI_STATE_DIR"
 ENV_LED = "PLATYPUS_LED_FILE"
 ENV_ARMING = "PLATYPUS_ARMING_IMAGE"
 
-ENV_VARIABLES = (ENV_STATE, ENV_LOOT, ENV_LOG, ENV_BLUETOOTH, ENV_LED, ENV_ARMING)
+ENV_VARIABLES = (
+    ENV_STATE,
+    ENV_LOOT,
+    ENV_LOG,
+    ENV_BLUETOOTH,
+    ENV_WIFI,
+    ENV_LED,
+    ENV_ARMING,
+)
 
 
 def _env_path(env: Mapping[str, str], name: str, default: Path) -> Path:
@@ -36,6 +45,7 @@ class RuntimePaths:
     loot_dir: Path
     log_file: Path
     bluetooth_dir: Path
+    wifi_dir: Path
     led_file: Path
     arming_image: Path
     sources: Dict[str, str] = field(default_factory=dict)
@@ -52,6 +62,7 @@ class RuntimePaths:
         loot = _env_path(environment, ENV_LOOT, state / "loot")
         log = _env_path(environment, ENV_LOG, state / "platypus.log")
         bluetooth = _env_path(environment, ENV_BLUETOOTH, state / "bluetooth")
+        wifi = _env_path(environment, ENV_WIFI, state / "wifi")
         led = _env_path(environment, ENV_LED, state / "led")
         arming = _env_path(environment, ENV_ARMING, state / "arming.img")
         sources = {
@@ -61,6 +72,7 @@ class RuntimePaths:
                 ("loot", ENV_LOOT),
                 ("log", ENV_LOG),
                 ("bluetooth", ENV_BLUETOOTH),
+                ("wifi", ENV_WIFI),
                 ("led", ENV_LED),
                 ("arming image", ENV_ARMING),
             )
@@ -72,6 +84,7 @@ class RuntimePaths:
             loot_dir=loot,
             log_file=log,
             bluetooth_dir=bluetooth,
+            wifi_dir=wifi,
             led_file=led,
             arming_image=arming,
             sources=sources,
@@ -84,6 +97,7 @@ class RuntimePaths:
             self.state_dir,
             self.loot_dir,
             self.bluetooth_dir,
+            self.wifi_dir,
             self.led_file.parent,
             self.arming_image.parent,
         ):
@@ -94,6 +108,7 @@ class RuntimePaths:
             ("state", self.state_dir, "volatile by design"),
             ("loot", self.loot_dir, "volatile unless redirected"),
             ("bluetooth", self.bluetooth_dir, "volatile (PID/leases/config)"),
+            ("wifi", self.wifi_dir, "volatile (hostapd/dnsmasq config)"),
             ("log", self.log_file, "volatile unless redirected"),
             ("led", self.led_file, "volatile"),
             ("arming image", self.arming_image, "keep persistent"),
