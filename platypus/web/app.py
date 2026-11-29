@@ -24,6 +24,7 @@ from ..config import Config, load_config
 from ..gadget import GadgetManager
 from ..gadget.errors import GadgetError
 from ..modes import MODE_SUFFIXES, list_modes, load_mode, read_active_mode, write_active_mode
+from ..paths import runtime_paths
 from ..payloads import (
     PayloadContext,
     PayloadError,
@@ -96,7 +97,7 @@ def create_app(
     templates = Jinja2Templates(directory=str(templates_dir or TEMPLATES_DIR))
     modes_dir = cfg.root / "modes"
     payloads_dir = cfg.root / "payloads"
-    loot_dir = cfg.root / "state" / "loot"
+    loot_dir = runtime_paths(cfg.root).loot_dir
 
     app = FastAPI(title="Platypus Management", docs_url=None, redoc_url=None)
 
@@ -357,7 +358,7 @@ def create_app(
 
     @app.get("/logs", response_class=HTMLResponse)
     async def logs_page(request: Request, _: None = Depends(require_auth)) -> HTMLResponse:
-        log_path = cfg.root / "state" / "platypus.log"
+        log_path = runtime_paths(cfg.root).log_file
         lines: List[str] = []
         if log_path.is_file():
             try:

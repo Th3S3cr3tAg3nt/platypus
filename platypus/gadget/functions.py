@@ -1,9 +1,11 @@
 """USB function definitions for configfs composite gadgets."""
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
+from ..paths import ENV_ARMING
 from .configfs import FsAdapter
 from .errors import InvalidFunction, MassStorageBackingMissing
 
@@ -209,6 +211,8 @@ def validate_request(
         backing_file = options.get("backing_file") or options.get("file")
         if not backing_file:
             raise MassStorageBackingMissing("mass_storage requires a backing file")
+        if str(backing_file) == "state/arming.img" and os.environ.get(ENV_ARMING, "").strip():
+            backing_file = os.environ[ENV_ARMING].strip()
         path = Path(backing_file).expanduser()
         if not path.is_absolute():
             path = install_root / path

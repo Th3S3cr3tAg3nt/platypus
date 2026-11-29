@@ -271,16 +271,16 @@ EOF
 
 process_deps() {
     log "Processing external modules from deps.yaml (if any)..."
-    # Placeholder for future implementation
-    # A real version would parse deps.yaml and git clone / pip install
     if [[ -f "${INSTALL_ROOT}/deps.yaml" ]]; then
-        warn "deps.yaml processing is not fully implemented yet (Phase 0)."
+        if ! "${INSTALL_ROOT}/venv/bin/python" -m platypus update --root "${INSTALL_ROOT}"; then
+            warn "Some external modules failed to update; continuing with installed code."
+        fi
     fi
 }
 
 print_final_message() {
     echo
-    log "Platypus installation complete (Phase 4 management plane)."
+    log "Platypus installation complete (Phase 5 polish)."
     echo
     echo "Next steps:"
     echo "  1. Reboot so the mode service and dtoverlay=dwc2 take effect"

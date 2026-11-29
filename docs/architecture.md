@@ -2,7 +2,7 @@
 
 A Bash Bunny–style multi-vector USB attack and automation platform built on the Raspberry Pi Zero (preferably Zero W / Zero 2 W).
 
-**Status**: Phases 0–4 complete and verified on Pi Zero W v1.1 (kernel 6.18); Phase 5 remains design-only. See [usb-gadget-engine.md](usb-gadget-engine.md), [mode-system.md](mode-system.md), [payload-runtime.md](payload-runtime.md), and [bluetooth-management.md](bluetooth-management.md) for the implemented layers.
+**Status**: Phases 0–4 complete and verified on Pi Zero W v1.1 (kernel 6.18); Phase 5 is in progress (updates, runtime paths, examples and contributor docs implemented; Wi-Fi AP fallback pending decisions). See [usb-gadget-engine.md](usb-gadget-engine.md), [mode-system.md](mode-system.md), [payload-runtime.md](payload-runtime.md), [bluetooth-management.md](bluetooth-management.md), [external-modules.md](external-modules.md) and [read-only-root.md](read-only-root.md) for the implemented layers.
 
 ---
 

@@ -1,0 +1,70 @@
+# Changelog
+
+All notable changes to Platypus are documented in this file. The format is
+based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The project
+has not published a numbered release yet, so all work is tracked under
+`Unreleased`.
+
+---
+
+## [Unreleased]
+
+### Added — Phase 4 (complete, hardware-validated)
+
+- Bluetooth PAN (BNEP): the Pi acts as a NAP on the private `br0` bridge
+  (`10.42.0.1/24`) with DHCP-only `dnsmasq`, launched and torn down by
+  `platypus bluetooth network start|stop`.
+- Managed headless `bt-agent` (`-c NoInputNoOutput` with an automatic yes
+  responder) started with `platypus bluetooth start`, so paired PAN clients are
+  authorized without manual Pi-side trust.
+- `platypus bluetooth trust <MAC>` and `platypus bluetooth untrust <MAC>` as
+  explicit Pi-side trust/untrust helpers for reconnect issues, reported by
+  `platypus bluetooth status`.
+- Authenticated FastAPI + Jinja2 management UI bound to the Bluetooth bridge,
+  served by Uvicorn and started by `platypus-bluetooth.service`. Pages cover
+  status, mode activation for the next boot, mode/payload editing and upload,
+  payload validation/run, loot download/delete and logs, with JSON endpoints
+  under `/api/`.
+- HTTP Basic authentication using a configurable user/PIN from
+  `config/config.yaml` and path-traversal protections on file operations.
+- CLI surface: `platypus bluetooth status|configure|network|start|stop|web|trust|untrust`,
+  with `--root` overrides for development.
+- Phase 4 validation on Pi Zero W v1.1 (kernel 6.18): rfkill unblock, adapter
+  naming, NAP start/stop, DHCP-only networking, web auth/pages/API, safe payload
+  run, loot download, traversal rejection, headless PAN authorization, GUI
+  tethering, and a clean service start/stop cycle. Keystroke payloads were
+  validated offline, never typed into an attached host.
+
+### Changed — Phase 4
+
+- The installer now enables both `platypus-mode.service` and
+  `platypus-bluetooth.service`; boot ordering applies the active mode's gadget
+  before the management plane starts.
+- Documentation gained a Phase 4 Bluetooth management guide and updated
+  mode/payload validation guidance for safe hardware testing.
+
+### Added — Phase 5 (in progress)
+
+- `platypus update` with `--dry-run`, `--status` and `--module`: parses
+  `deps.yaml`, caches checkouts under `third_party/`, pins refs, syncs content
+  into the install root and installs `pip: true` modules into the active venv.
+  `install.sh` now calls the same code path instead of printing a placeholder.
+- `platypus state` with `--prepare`: reports runtime write paths and active
+  environment overrides, and creates the volatile directories on demand.
+- Centralised runtime path resolution with `PLATYPUS_STATE_DIR`,
+  `PLATYPUS_BLUETOOTH_STATE_DIR`, `PLATYPUS_LOOT_DIR`, `PLATYPUS_LOG_FILE`,
+  `PLATYPUS_LED_FILE` and `PLATYPUS_ARMING_IMAGE`, so a read-only root can keep
+  volatile state on tmpfs.
+- Safe example payloads: `led_signal.txt`, `loot_demo.txt`,
+  `network_inventory.py`, `system_inventory.sh` and a DuckyScript examples
+  README. None of the shipped safe examples types HID keystrokes.
+- Contributor guide, PR/release checklists and this changelog.
+
+### Planned — Phase 5
+
+- Optional Wi-Fi AP fallback management channel (awaiting design decisions).
+
+---
+
+*When a release is cut, move the relevant `Unreleased` entries under the agreed
+version heading; do not pre-assign version numbers in feature changes.*

@@ -14,6 +14,7 @@ from typing import Any, Dict, Mapping, Optional, Union
 import yaml
 
 from .gadget.manager import DEFAULT_INSTALL_ROOT
+from .paths import runtime_paths
 
 EMBEDDED_DEFAULTS: Dict[str, Any] = {
     "device": {
@@ -118,7 +119,7 @@ class Config:
 
     def __post_init__(self) -> None:
         self.root = Path(self.root)
-        self.bluetooth.state_dir = self.root / "state" / "bluetooth"
+        self.bluetooth.state_dir = runtime_paths(self.root).bluetooth_dir
         if self.web.port in (None, 0):
             self.web.port = self.bluetooth.web_port
 

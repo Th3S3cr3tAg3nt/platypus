@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, Optional, Union
 
 from ..gadget.manager import DEFAULT_INSTALL_ROOT, GadgetStatus
 from ..modes import write_active_mode
+from ..paths import runtime_paths
 from .errors import PayloadError
 
 PathLike = Union[str, Path]
@@ -84,7 +85,7 @@ class PayloadContext:
     def __post_init__(self) -> None:
         self.install_root = Path(self.install_root)
         if self.loot_dir is None:
-            self.loot_dir = self.install_root / "state" / "loot" / safe_name(self.mode_name)
+            self.loot_dir = runtime_paths(self.install_root).loot_dir / safe_name(self.mode_name)
         else:
             self.loot_dir = Path(self.loot_dir)
 
@@ -134,7 +135,7 @@ class PayloadContext:
     def set_led(self, state: str) -> Path:
         """Record a declarative LED state under ``state/led``."""
 
-        target = self.install_root / "state" / "led"
+        target = runtime_paths(self.install_root).led_file
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(f"{state}\n", encoding="utf-8")
         return target

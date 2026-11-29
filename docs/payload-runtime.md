@@ -135,15 +135,22 @@ sudo platypus boot --no-payloads   # gadget only, safe wiring check
 | File | Purpose |
 |---|---|
 | `payloads/ducky/example.txt` | Small HID example (REM/DELAY/STRING/ENTER) |
+| `payloads/ducky/led_signal.txt` | Safe LED/LOOT example; no HID keystrokes |
+| `payloads/ducky/loot_demo.txt` | Safe LED + LOOT example; no HID keystrokes |
 | `payloads/python/hello.py` | Writes mode/gadget info as loot |
+| `payloads/python/network_inventory.py` | Writes a local interface inventory as JSON loot |
 | `payloads/bash/hello.sh` | Bash equivalent |
+| `payloads/bash/system_inventory.sh` | Writes uname/hostname/uptime and local addresses |
 | `modes/examples/loot_demo.yaml` | HID gadget plus both loot payloads |
+
+See [`payloads/ducky/README.md`](../payloads/ducky/README.md) for the safe
+extension-only DuckyScript examples and how to validate them.
 
 ## Testing
 
 The runtime is covered by unit tests for parsing, HID reports, extensions,
 context helpers, runners, failure handling, orchestrator integration and CLI
-commands (113 tests total after Phase 4).
+commands (142 tests after Phase 5 items 1–4).
 
 Hardware validation on the Pi Zero W v1.1 (kernel 6.18) confirmed:
 

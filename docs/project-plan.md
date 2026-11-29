@@ -137,12 +137,16 @@ with the laptop untrusted on the Pi, Ubuntu GNOME GUI tethering, and a clean
 [bluetooth-management.md](bluetooth-management.md).
 
 ### Phase 5 – Polish & Ecosystem
-- systemd units
-- Read-only root considerations
-- `platypus update` (pulls latest according to `deps.yaml`)
-- Example payloads that mirror common Bash Bunny use cases
-- Documentation and contribution guide
-- Optional Wi-Fi AP fallback management channel
+> Status: in progress. Systemd units, `platypus update`/`deps.yaml`, runtime path
+> overrides, safe example payloads and contributor documentation are implemented.
+> The Wi-Fi AP fallback is still a design decision.
+
+- systemd units (complete from Phases 2 and 4)
+- `platypus update` with dry-run/status/module filtering and real `deps.yaml` processing — see [external-modules.md](external-modules.md)
+- Runtime path overrides and `platypus state` for read-only-root installs — see [read-only-root.md](read-only-root.md)
+- Example payloads that mirror common Bash Bunny use cases with safe LED/LOOT variants
+- Documentation and contribution guide — see [contributing.md](contributing.md)
+- Optional Wi-Fi AP fallback management channel (awaiting decisions)
 
 ---
 

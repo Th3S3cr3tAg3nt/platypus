@@ -21,11 +21,13 @@ from .gadget import (
 )
 from .bluetooth import BluetoothError, BluetoothManager
 from .config import load_config
+from .deps import DependencyError, DependencyManager
 from .gadget.errors import GadgetError, InvalidSpec
 from .gadget.functions import FUNCTIONS
 from .gadget.manager import DEFAULT_GADGET_NAME, DEFAULT_INSTALL_ROOT, parse_id
 from .modes import ModeError, list_modes, read_active_mode
 from .orchestrator import Orchestrator
+from .paths import runtime_paths
 from .payloads import (
     TYPE_ALIASES,
     PayloadContext,
@@ -154,6 +156,36 @@ def cmd_bluetooth_trust(args: argparse.Namespace) -> int:
     state = "trusted" if trusted else "untrusted"
     print(f"Bluetooth device {args.address.strip().upper()} {state} ({path})")
     return 0
+
+
+def cmd_state(args: argparse.Namespace) -> int:
+    """Show or create the runtime write paths used by the services."""
+
+    root = Path(getattr(args, "root", DEFAULT_INSTALL_ROOT))
+    paths = runtime_paths(root)
+    if getattr(args, "prepare", False):
+        paths.prepare()
+    print(paths.render())
+    return 0
+
+
+def cmd_update(args: argparse.Namespace) -> int:
+    """Fetch and apply external modules declared in ``deps.yaml``."""
+
+    root = Path(getattr(args, "root", DEFAULT_INSTALL_ROOT))
+    manager = DependencyManager(root)
+    try:
+        if getattr(args, "status", False):
+            print(manager.status())
+            return 0
+        result = manager.update(
+            dry_run=getattr(args, "dry_run", False),
+            module=getattr(args, "module", None),
+        )
+    except DependencyError as exc:
+        return _handle_error(exc)
+    print(result.render())
+    return 0 if result.ok else 1
 
 
 def cmd_boot(args: argparse.Namespace) -> int:
@@ -417,6 +449,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="apply the gadget without running payloads",
     )
 
+    state = sub.add_parser("state", help="Inspect runtime write paths")
+    state.add_argument(
+        "--prepare",
+        action="store_true",
+        help="create the runtime directories before printing them",
+    )
+    _add_root_argument(state)
+    state.set_defaults(handler=cmd_state)
+
+    update = sub.add_parser("update", help="Update external modules from deps.yaml")
+    update.add_argument("--dry-run", action="store_true", help="print the update plan only")
+    update.add_argument("--status", action="store_true", help="show cached module revisions")
+    update.add_argument("--module", default=None, help="update only this module name")
+    _add_root_argument(update)
+    update.set_defaults(handler=cmd_update)
+
     gadget = sub.add_parser("gadget", help="Inspect and manage USB gadgets")
     gadget_sub = gadget.add_subparsers(dest="gadget_command")
 
@@ -552,7 +600,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_status(args)
     if args.command == "boot":
         return cmd_boot(args)
-    if args.command in {"gadget", "mode", "payload", "bluetooth"}:
+    if args.command in {"gadget", "mode", "payload", "bluetooth", "state", "update"}:
         handler: Any = getattr(args, "handler", None)
         if handler is None:
             parser.parse_args([args.command, "--help"])

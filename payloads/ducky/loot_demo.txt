@@ -1,0 +1,7 @@
+REM Safe example: demonstrate LOOT together with an LED change.
+REM No STRING or other HID keystroke commands are used.
+DELAY 100
+LED blink_amber
+LOOT loot_demo.txt Loot extension demo without keystrokes
+DELAY 100
+LED steady_green

@@ -58,6 +58,18 @@ sudo platypus bluetooth trust AA:BB:CC:DD:EE:FF  # optional fallback for reconne
 
 The UI shows device status, switches the active mode, edits modes/payloads, runs payloads, and downloads loot. Change the default PIN in `config/config.yaml` before deployment. Start/stop of `platypus-bluetooth.service`, PAN bring-up/teardown, headless service authorization, auth, pages and API were verified on Pi Zero W v1.1 (kernel 6.18). See [Bluetooth Management](docs/bluetooth-management.md).
 
+Phase 5 adds repeatable module updates and explicit runtime write paths:
+
+```bash
+platypus update --dry-run          # review deps.yaml plan without network access
+sudo platypus update               # fetch pinned modules and install enabled pip packages
+platypus state                     # show state/loot/log/PID locations and env overrides
+```
+
+See [External Modules](docs/external-modules.md),
+[Read-Only Root](docs/read-only-root.md) and
+[Contributing](docs/contributing.md).
+
 ## Documentation
 
 - [Project Plan](docs/project-plan.md)
@@ -66,6 +78,10 @@ The UI shows device status, switches the active mode, edits modes/payloads, runs
 - [Mode System](docs/mode-system.md)
 - [Payload Runtime](docs/payload-runtime.md)
 - [Bluetooth Management](docs/bluetooth-management.md)
+- [External Modules](docs/external-modules.md)
+- [Read-Only Root](docs/read-only-root.md)
+- [Contributing](docs/contributing.md)
+- [Changelog](CHANGELOG.md)
 
 ## Project Layout
 

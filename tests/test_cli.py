@@ -3,6 +3,7 @@ from pathlib import Path
 
 from platypus.bluetooth import BluetoothStatus
 from platypus.cli import main
+from platypus.deps import UpdateResult
 from platypus.gadget.configfs import MemoryFS
 from platypus.modes import write_active_mode
 from platypus.orchestrator import Orchestrator
@@ -230,3 +231,59 @@ def test_bluetooth_trust_and_untrust_commands(monkeypatch, tmp_path: Path, capsy
     assert main(["bluetooth", "untrust", address, "--root", str(root)]) == 0
     assert "untrusted" in capsys.readouterr().out
     assert calls == [(address, True), (address, False)]
+
+
+def test_state_command_prints_and_prepares_paths(tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+
+    assert main(["state", "--root", str(root)]) == 0
+    assert "Runtime write paths:" in capsys.readouterr().out
+
+    assert main(["state", "--prepare", "--root", str(root)]) == 0
+    capsys.readouterr()
+    assert (root / "state" / "bluetooth").is_dir()
+    assert (root / "state" / "loot").is_dir()
+
+
+def test_update_command_dry_run_and_failure(monkeypatch, tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+    calls = []
+
+    class FakeManager:
+        def __init__(self, root_arg):
+            assert Path(root_arg) == root
+
+        def update(self, *, dry_run, module):
+            calls.append((dry_run, module))
+            return UpdateResult(
+                steps=[],
+                failures=[] if dry_run else ["module failed"],
+                dry_run=dry_run,
+            )
+
+    monkeypatch.setattr("platypus.cli.DependencyManager", FakeManager)
+
+    assert main(["update", "--dry-run", "--root", str(root)]) == 0
+    assert "Update plan" in capsys.readouterr().out
+
+    assert main(["update", "--root", str(root)]) == 1
+    assert "module failed" in capsys.readouterr().out
+    assert calls == [(True, None), (False, None)]
+
+
+def test_update_status_command(monkeypatch, tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+
+    class FakeManager:
+        def __init__(self, root_arg):
+            assert Path(root_arg) == root
+
+        def status(self):
+            return "External modules:\n  placeholder disabled"
+
+    monkeypatch.setattr("platypus.cli.DependencyManager", FakeManager)
+
+    assert main(["update", "--status", "--root", str(root)]) == 0
+    output = capsys.readouterr().out
+    assert "External modules:" in output
+    assert "placeholder disabled" in output

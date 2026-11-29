@@ -1,0 +1,7 @@
+REM Safe example: signal status with LED, no host keystrokes.
+REM Only REM, DELAY, LED and LOOT are used here.
+DELAY 200
+LED steady_blue
+LOOT led_signal.txt LED status signal demo
+DELAY 500
+LED off
