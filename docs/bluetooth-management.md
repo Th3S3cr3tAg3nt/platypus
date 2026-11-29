@@ -138,7 +138,8 @@ functions the active mode selected.
 - **`dnsmasq: failed to create listening socket ... Address already in use`** —
   the system resolver owns port 53; leave `dns_enabled: false` (DHCP only).
 - **Web UI not reachable from phone** — confirm the phone joined the
-  `Platypus-XXXX` PAN and received a `10.42.0.x` address.
+  `Platypus-XXXX` PAN and received a `10.42.0.x` address. On a Pi Zero W the
+  first request can take ~10 s while FastAPI imports; wait before retrying.
 
 ## Testing
 

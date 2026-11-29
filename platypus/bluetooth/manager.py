@@ -316,12 +316,15 @@ class BluetoothManager:
             if Path(f"/proc/{pid}").exists():
                 self._run(["kill", str(pid)])
             (self.config.state_dir / "dnsmasq.pid").unlink(missing_ok=True)
-        for pan_pid in self.pan_pid_scan(self.config.bridge):
-            self._run(["kill", str(pan_pid)])
-        for _ in range(10):
-            if not self.pan_registered():
+        # bt-network forks after registration, so a single scan can miss the
+        # surviving daemon. Retry until nothing for our bridge remains.
+        for attempt in range(10):
+            pan_pids = self.pan_pid_scan(self.config.bridge)
+            if not pan_pids:
                 break
-            self.sleep_fn(0.1)
+            signal = ["-9"] if attempt >= 3 else []
+            self._run(["kill", *signal, *[str(pid) for pid in pan_pids]])
+            self.sleep_fn(0.2)
         self._run(["ip", "link", "set", self.config.bridge, "down"])
         self._run(["ip", "link", "delete", self.config.bridge])
 
