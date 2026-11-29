@@ -19,6 +19,7 @@ from .errors import BluetoothError
 
 CommandRunner = Callable[[List[str]], Any]
 ProcessScanner = Callable[[], List[str]]
+PanPidScanner = Callable[[str], List[int]]
 
 
 def _default_runner(argv: Sequence[str]) -> subprocess.CompletedProcess:
@@ -31,15 +32,38 @@ def _default_runner(argv: Sequence[str]) -> subprocess.CompletedProcess:
     )
 
 
+def _proc_cmdline(cmdline: Path) -> str:
+    try:
+        return cmdline.read_bytes().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+    except OSError:
+        return ""
+
+
 def _default_process_scan() -> List[str]:
-    commands: List[str] = []
+    return [
+        command
+        for command in (
+            _proc_cmdline(cmdline) for cmdline in Path("/proc").glob("[0-9]*/cmdline")
+        )
+        if command
+    ]
+
+
+def _default_pan_pid_scan(bridge: str) -> List[int]:
+    pids: List[int] = []
     for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
-        try:
-            raw = cmdline.read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
-        except OSError:
-            continue
-        commands.append(raw.strip())
-    return commands
+        command = _proc_cmdline(cmdline)
+        if (
+            "bt-network" in command
+            and bridge in command
+            and "nap" in command
+            and ("--server" in command or "-s" in command)
+        ):
+            try:
+                pids.append(int(cmdline.parent.name))
+            except ValueError:
+                continue
+    return pids
 
 
 @dataclass
@@ -85,12 +109,14 @@ class BluetoothManager:
         process_scan: Optional[ProcessScanner] = None,
         sleep_fn: Callable[[float], None] = time.sleep,
         rfkill_root: Optional[Path] = None,
+        pan_pid_scan: Optional[PanPidScanner] = None,
     ) -> None:
         self.config = config
         self.runner = runner or _default_runner
         self.process_scan = process_scan or _default_process_scan
         self.sleep_fn = sleep_fn
         self.rfkill_root = rfkill_root or Path("/sys/class/rfkill")
+        self.pan_pid_scan = pan_pid_scan or _default_pan_pid_scan
 
     # -- command helpers ------------------------------------------------
     def _run(self, argv: Sequence[str]) -> Any:
@@ -290,6 +316,12 @@ class BluetoothManager:
             if Path(f"/proc/{pid}").exists():
                 self._run(["kill", str(pid)])
             (self.config.state_dir / "dnsmasq.pid").unlink(missing_ok=True)
+        for pan_pid in self.pan_pid_scan(self.config.bridge):
+            self._run(["kill", str(pan_pid)])
+        for _ in range(10):
+            if not self.pan_registered():
+                break
+            self.sleep_fn(0.1)
         self._run(["ip", "link", "set", self.config.bridge, "down"])
         self._run(["ip", "link", "delete", self.config.bridge])
 

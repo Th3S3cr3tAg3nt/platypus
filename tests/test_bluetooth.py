@@ -133,6 +133,22 @@ def _write_rfkill_device(root: Path, *, name: str, hard: str, state: str) -> Pat
     return entry
 
 
+def test_stop_network_kills_the_nap_daemon(tmp_path: Path):
+    config = load_config(tmp_path).bluetooth
+    runner = FakeRunner()
+    manager = BluetoothManager(
+        config,
+        runner=runner,
+        process_scan=lambda: [],
+        pan_pid_scan=lambda bridge: [4242] if bridge == "br0" else [],
+        rfkill_root=tmp_path / "rfkill",
+    )
+
+    manager.stop_network()
+
+    assert ["kill", "4242"] in runner.commands
+
+
 def test_soft_rfkill_block_is_cleared_and_up_is_retried(tmp_path: Path):
     config = load_config(tmp_path).bluetooth
     entry = _write_rfkill_device(tmp_path / "rfkill", name="rfkill0", hard="0", state="0")

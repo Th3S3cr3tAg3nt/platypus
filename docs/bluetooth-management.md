@@ -121,8 +121,9 @@ functions the active mode selected.
 - Mode saves must contain a YAML mapping with a `usb` section; DuckyScript
   saves are validated before being written.
 - No auto-reboot endpoint is exposed. Mode switching is explicit and visible.
-- `platypus bluetooth network stop` unregisters the NAP, kills `dnsmasq` via
-  its pid file and removes the bridge.
+- `platypus bluetooth network stop` unregisters the NAP, stops `dnsmasq` via
+  its pid file, kills the `bt-network` daemon for that bridge and removes the
+  bridge.
 
 ## Troubleshooting
 
