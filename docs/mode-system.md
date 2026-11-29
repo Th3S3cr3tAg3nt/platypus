@@ -129,11 +129,12 @@ Hardware validation on the Pi Zero W v1.1 (kernel 6.18) confirmed:
 
 ```text
 platypus mode list                 -> 9 modes discovered; arming marked active
-platypus mode show attack          -> HID + ECM, 1 queued payload, switch_to arming
+platypus mode show attack          -> HID + ECM, 1 payload, switch_to arming
 sudo platypus mode apply hid_ecm   -> /dev/hidg0 + /sys/class/net/usb0
 sudo platypus boot (arming)        -> mass_storage.usb0 via /opt/platypus/state/arming.img
-sudo platypus boot (attack)        -> queued payload reported; active switched to arming
-sudo systemctl start platypus-mode.service -> service active; gadget applied
+sudo platypus boot (loot_demo)     -> HID gadget + 2 payloads executed
+sudo platypus boot --no-payloads   -> attack gadget applied without running DuckyScript
+sudo systemctl restart platypus-mode.service -> service active; payloads executed
 ```
 
 All commands were run from `~` to verify the installed wrapper does not get

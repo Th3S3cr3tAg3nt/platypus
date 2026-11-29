@@ -141,5 +141,22 @@ sudo platypus boot --no-payloads   # gadget only, safe wiring check
 
 The runtime is covered by unit tests for parsing, HID reports, extensions,
 context helpers, runners, failure handling, orchestrator integration and CLI
-commands. Hardware validation on the Pi Zero W exercises Python/Bash payloads
-through `platypus payload run` and `platypus boot` without typing into a host.
+commands (82 tests total).
+
+Hardware validation on the Pi Zero W v1.1 (kernel 6.18) confirmed:
+
+```text
+platypus payload validate payloads/ducky/example.txt -> 3 commands parsed
+platypus payload run payloads/python/hello.py        -> state/loot/manual/python_hello.txt
+platypus payload run payloads/bash/hello.sh          -> state/loot/manual/bash_hello.txt
+platypus payload run /tmp/safe_ducky.txt             -> LED + LOOT extensions, no HID writes
+sudo platypus mode set loot_demo && sudo platypus boot
+    -> HID gadget applied, 2 payloads executed, loot under state/loot/loot_demo/
+sudo systemctl restart platypus-mode.service
+    -> same two payloads executed from the systemd unit
+sudo platypus boot --no-payloads (attack mode)       -> gadget applied, payload not run
+```
+
+HID keystroke payloads were deliberately not executed against the attached
+host; validation used `payload validate` for DuckyScript syntax and extension-only
+scripts for real interpreter coverage.
