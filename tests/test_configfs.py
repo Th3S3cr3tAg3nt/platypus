@@ -1,3 +1,5 @@
+import errno
+import os
 from pathlib import Path
 
 import pytest
@@ -60,6 +62,26 @@ def test_configfs_prefixes_root(tmp_path: Path):
 
     assert (tmp_path / "platypus" / "idVendor").read_text() == "0x1d6b"
     assert fs.read_text("platypus/idVendor") == "0x1d6b"
+
+
+def test_configfs_rmtree_tolerates_eperm_on_fixed_groups(tmp_path: Path, monkeypatch):
+    """configfs fixed groups reject rmdir but vanish with their parent."""
+    fs = ConfigFS(root=tmp_path, udc_root=tmp_path / "udc")
+    fs.mkdir("platypus/functions", parents=True)
+    original_rmdir = Path.rmdir
+
+    def fake_rmdir(self):
+        if self.name == "functions":
+            raise OSError(errno.EPERM, "Operation not permitted", str(self))
+        if self.name == "platypus":
+            # Real configfs drops fixed groups with the parent gadget.
+            os.rmdir(self / "functions")
+        return original_rmdir(self)
+
+    monkeypatch.setattr(Path, "rmdir", fake_rmdir)
+
+    fs.rmtree("platypus")  # must not raise
+    assert not (tmp_path / "platypus").exists()
 
 
 def test_configfs_symlink_target_is_absolute_and_resolves(tmp_path: Path):

@@ -5,6 +5,7 @@ mirrors the small subset of filesystem operations the manager needs so the
 whole gadget build can be exercised and tested off-device.
 """
 
+import errno
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Protocol, Set, Union
@@ -141,7 +142,14 @@ class ConfigFS:
                 except OSError:
                     # configfs attribute files cannot be unlinked; rmdir removes them.
                     pass
-        target.rmdir()
+        try:
+            target.rmdir()
+        except OSError as exc:
+            # configfs creates fixed groups (functions, configs, strings,
+            # os_desc, webusb) that reject direct rmdir.  They are removed
+            # automatically with the parent gadget, so ignore EPERM here.
+            if exc.errno != errno.EPERM:
+                raise
 
     def list_udcs(self) -> List[str]:
         if not self.udc_root.is_dir():
