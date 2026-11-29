@@ -27,6 +27,7 @@ bluetooth:
   dhcp_end: 10.42.0.50
   dhcp_netmask: 255.255.255.0
   dhcp_lease: 24h
+  dns_enabled: false     # DHCP only; Pi OS usually owns port 53
   pin: "123456"          # Web UI PIN; change this
   web_port: 8080
 

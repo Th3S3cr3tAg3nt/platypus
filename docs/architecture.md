@@ -174,7 +174,7 @@ Modes are intentionally plain text / YAML so they can be edited by hand on any m
 Implemented in `platypus/bluetooth` and `platypus/web`. On boot (or on demand) the device:
 
 1. Brings up `hci0`, sets the stable name `Platypus-XXXX`, and enables page/inquiry scan.
-2. Creates bridge `br0` (10.42.0.1/24), registers a BlueZ NAP server via `bt-network`, and starts `dnsmasq` for DHCP/DNS on that bridge only.
+2. Creates bridge `br0` (10.42.0.1/24), registers a BlueZ NAP server via `bt-network`, and starts `dnsmasq` for DHCP on that bridge only (DNS off by default to avoid port 53 conflicts).
 3. Runs the FastAPI UI with Uvicorn bound to the bridge address, not `0.0.0.0`.
 
 ### Web UI Capabilities (Minimum Viable)

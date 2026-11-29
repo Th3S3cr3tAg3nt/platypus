@@ -99,7 +99,19 @@ def test_start_network_creates_bridge_and_writes_dnsmasq_config(tmp_path: Path):
     conf = (tmp_path / "state" / "bluetooth" / "dnsmasq.conf").read_text(encoding="utf-8")
     assert "interface=br0" in conf
     assert "dhcp-range=10.42.0.2,10.42.0.50" in conf
+    assert "port=0" in conf  # DHCP only; Pi OS usually owns port 53
+
+
+def test_dnsmasq_can_be_configured_for_dns(tmp_path: Path):
+    config = load_config(tmp_path).bluetooth
+    config.dns_enabled = True
+    manager = BluetoothManager(config, runner=FakeRunner())
+
+    conf = manager._dnsmasq_config()
+
     assert "listen-address=10.42.0.1" in conf
+    assert "address=/platypus/10.42.0.1" in conf
+    assert "port=0" not in conf
 
 
 def test_stop_network_unregisters_and_deletes_bridge(tmp_path: Path):

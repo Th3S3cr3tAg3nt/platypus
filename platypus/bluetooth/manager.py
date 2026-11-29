@@ -297,18 +297,22 @@ class BluetoothManager:
     def _dnsmasq_config(self) -> str:
         cfg = self.config
         host = cfg.host
-        return "\n".join(
-            [
-                f"interface={cfg.bridge}",
-                "bind-interfaces",
-                "no-resolv",
-                f"listen-address={host}",
-                f"dhcp-range={cfg.dhcp_start},{cfg.dhcp_end},{cfg.dhcp_netmask},{cfg.dhcp_lease}",
-                "dhcp-authoritative",
-                f"dhcp-leasefile={cfg.state_dir / 'dnsmasq.leases'}",
-                f"pid-file={cfg.state_dir / 'dnsmasq.pid'}",
-                f"address=/platypus/{host}",
-                f"address=/platypus.local/{host}",
-                "",
-            ]
-        )
+        lines = [
+            f"interface={cfg.bridge}",
+            "bind-interfaces",
+            "no-resolv",
+            # DHCP only by default: Pi OS often already owns port 53 on 0.0.0.0.
+            "port=0" if not cfg.dns_enabled else f"listen-address={host}",
+            f"dhcp-range={cfg.dhcp_start},{cfg.dhcp_end},{cfg.dhcp_netmask},{cfg.dhcp_lease}",
+            "dhcp-authoritative",
+            f"dhcp-leasefile={cfg.state_dir / 'dnsmasq.leases'}",
+            f"pid-file={cfg.state_dir / 'dnsmasq.pid'}",
+        ]
+        if cfg.dns_enabled:
+            lines.extend(
+                [
+                    f"address=/platypus/{host}",
+                    f"address=/platypus.local/{host}",
+                ]
+            )
+        return "\n".join(lines + [""])

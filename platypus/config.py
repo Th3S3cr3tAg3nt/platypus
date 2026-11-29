@@ -31,6 +31,7 @@ EMBEDDED_DEFAULTS: Dict[str, Any] = {
         "dhcp_end": "10.42.0.50",
         "dhcp_netmask": "255.255.255.0",
         "dhcp_lease": "24h",
+        "dns_enabled": False,
         "web_port": 8080,
     },
     # Web defaults live in WebConfig so legacy ``bluetooth.pin`` and
@@ -83,6 +84,7 @@ class BluetoothConfig:
     dhcp_end: str = "10.42.0.50"
     dhcp_netmask: str = "255.255.255.0"
     dhcp_lease: str = "24h"
+    dns_enabled: bool = False
     web_port: int = 8080
     state_dir: Path = field(
         init=False, default_factory=lambda: Path("/opt/platypus/state/bluetooth")
@@ -169,6 +171,7 @@ def load_config(
             dhcp_end=str(bluetooth.get("dhcp_end", "10.42.0.50")),
             dhcp_netmask=str(bluetooth.get("dhcp_netmask", "255.255.255.0")),
             dhcp_lease=str(bluetooth.get("dhcp_lease", "24h")),
+            dns_enabled=bool(bluetooth.get("dns_enabled", False)),
             web_port=int(bluetooth.get("web_port", 8080)),
         ),
         web=WebConfig(

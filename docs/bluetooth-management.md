@@ -11,13 +11,15 @@ without a serial cable or USB network gadget.
 |---|---|
 | BlueZ (`hciconfig`, `bt-network`) | Adapter configuration and NAP service |
 | Linux bridge (`br0`) | Private network for Bluetooth clients |
-| `dnsmasq` | DHCP and local DNS on the PAN only |
+| `dnsmasq` | DHCP on the PAN only (DNS optional, off by default) |
 | FastAPI + Jinja2 | Management UI and JSON API |
 | Uvicorn | Lightweight ASGI server bound to the bridge IP |
 
 The bridge defaults to `10.42.0.1/24` and hands out `10.42.0.2`–`10.42.0.50`.
 No default route or NAT is installed: the PAN exists only to reach the
-management UI on the Pi.
+management UI on the Pi. DHCP-only mode avoids conflicting with the system
+resolver on port 53; set `bluetooth.dns_enabled: true` if you want local DNS
+names (`platypus`, `platypus.local`) as well.
 
 ## CLI
 
@@ -74,6 +76,7 @@ bluetooth:
   address: 10.42.0.1/24
   dhcp_start: 10.42.0.2
   dhcp_end: 10.42.0.50
+  dns_enabled: false
   pin: "change-me"
   web_port: 8080
 web:
@@ -131,6 +134,8 @@ functions the active mode selected.
 - **Bridge address already in use** — another network is using `10.42.0.1/24`;
   change `bluetooth.address` and DHCP range.
 - **Port 8080 busy** — set `web.port`/`bluetooth.web_port` or use `--port`.
+- **`dnsmasq: failed to create listening socket ... Address already in use`** —
+  the system resolver owns port 53; leave `dns_enabled: false` (DHCP only).
 - **Web UI not reachable from phone** — confirm the phone joined the
   `Platypus-XXXX` PAN and received a `10.42.0.x` address.
 
