@@ -143,7 +143,7 @@ sudo platypus boot --no-payloads   # gadget only, safe wiring check
 
 The runtime is covered by unit tests for parsing, HID reports, extensions,
 context helpers, runners, failure handling, orchestrator integration and CLI
-commands (107 tests total after Phase 4).
+commands (108 tests total after Phase 4).
 
 Hardware validation on the Pi Zero W v1.1 (kernel 6.18) confirmed:
 

@@ -21,6 +21,7 @@ class FakeRunner:
         self.processes = []
         self.link_exists = link_exists
         self.fail_up = fail_up
+        self.properties = {"Discoverable": True, "Pairable": True}
 
     def __call__(self, argv):
         argv = list(argv)
@@ -37,6 +38,12 @@ class FakeRunner:
             return subprocess.CompletedProcess(argv, code, output, "")
         if argv[:3] == ["ip", "-o", "-4"]:
             return subprocess.CompletedProcess(argv, 0, "3: br0 inet 10.42.0.1/24", "")
+        if len(argv) >= 7 and argv[:4] == ["busctl", "--system", "get-property", "org.bluez"]:
+            value = self.properties.get(argv[6], False)
+            return subprocess.CompletedProcess(argv, 0, f"b {str(value).lower()}\n", "")
+        if len(argv) >= 9 and argv[:4] == ["busctl", "--system", "set-property", "org.bluez"]:
+            self.properties[argv[6]] = argv[8] == "true"
+            return subprocess.CompletedProcess(argv, 0, "", "")
         if "bt-network" in argv:
             self.processes.append("bt-network --daemon --server nap br0")
             return subprocess.CompletedProcess(argv, 0, "", "")
@@ -71,6 +78,16 @@ def test_status_parses_adapter_and_bridge_state(tmp_path: Path):
     assert "PAN server" in status.render()
 
 
+def test_status_uses_bluez_pairable_property(tmp_path: Path):
+    manager, runner = make_manager(tmp_path)
+    runner.properties["Pairable"] = False
+
+    status = manager.status()
+
+    assert status.pairable is False
+    assert status.discoverable is True
+
+
 def test_device_name_uses_adapter_suffix(tmp_path: Path):
     manager, _runner = make_manager(tmp_path)
 
@@ -84,6 +101,10 @@ def test_configure_adapter_sets_name_and_piscan(tmp_path: Path):
     assert ["hciconfig", "hci0", "up"] in runner.commands
     assert ["hciconfig", "hci0", "name", "Platypus-AB28"] in runner.commands
     assert ["hciconfig", "hci0", "piscan"] in runner.commands
+    assert ["busctl", "--system", "set-property", "org.bluez", "/org/bluez/hci0",
+            "org.bluez.Adapter1", "Discoverable", "b", "true"] in runner.commands
+    assert ["busctl", "--system", "set-property", "org.bluez", "/org/bluez/hci0",
+            "org.bluez.Adapter1", "Pairable", "b", "true"] in runner.commands
 
 
 def test_start_network_creates_bridge_and_writes_dnsmasq_config(tmp_path: Path):

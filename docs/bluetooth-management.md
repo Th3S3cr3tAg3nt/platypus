@@ -130,6 +130,12 @@ functions the active mode selected.
 - **`hciconfig hci0` shows DOWN** — check `bluetooth.service`. The manager
   brings the adapter up on `configure`/`start` and clears a software-only
   rfkill block automatically; a hardware rfkill block must be removed manually.
+- **Client reports `Failed to pair: org.bluez.Error.AuthenticationFailed`** —
+  check `bluetoothctl show` on the Pi: `Pairable` must be `yes`. Newer BlueZ
+  releases keep `Pairable` separate from the `hciconfig` page-scan flag, so
+  `configure`/`start` now sets the BlueZ property explicitly over D-Bus and
+  `platypus bluetooth status` reports that value. Restart the service if an
+  older install still shows `Pairable: no`.
 - **`bt-network: command not found`** — install `bluez-tools`.
 - **`ip: command not found`** — install `iproute2`.
 - **Bridge address already in use** — another network is using `10.42.0.1/24`;
@@ -145,7 +151,7 @@ functions the active mode selected.
 
 Unit tests cover config merging, adapter/PAN command sequences, status parsing,
 Basic auth, mode and payload editing, path-traversal rejection, loot download,
-payload execution and CLI dispatch (107 tests total after Phase 4).
+payload execution and CLI dispatch (108 tests total after Phase 4).
 
 Hardware validation on the Pi Zero W v1.1 (32-bit OS Lite, kernel 6.18) confirmed:
 
@@ -153,7 +159,7 @@ Hardware validation on the Pi Zero W v1.1 (32-bit OS Lite, kernel 6.18) confirme
 platypus bluetooth status
     -> hci0 B8:27:EB:31:AB:28, name Platypus-AB28, Web UI http://10.42.0.1:8080/
 sudo platypus bluetooth configure
-    -> soft rfkill block cleared; name and page/inquiry scan applied
+    -> soft rfkill block cleared; name, scan flags and BlueZ Pairable property applied
 sudo platypus bluetooth network start
     -> br0 10.42.0.1/24 up, NAP registered, dnsmasq DHCP running
 sudo platypus bluetooth network stop

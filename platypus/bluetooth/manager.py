@@ -139,6 +139,47 @@ class BluetoothManager:
     def _checked(self, argv: Sequence[str]) -> Any:
         return self._require_success(argv, self._run(argv))
 
+    def _adapter_path(self) -> str:
+        return f"/org/bluez/{self.config.adapter}"
+
+    def _set_adapter_property(self, name: str, value: bool) -> None:
+        """Set a BlueZ Adapter1 property; hciconfig scan flags are not enough."""
+
+        self._checked(
+            [
+                "busctl",
+                "--system",
+                "set-property",
+                "org.bluez",
+                self._adapter_path(),
+                "org.bluez.Adapter1",
+                name,
+                "b",
+                "true" if value else "false",
+            ]
+        )
+
+    def _adapter_bool_property(self, name: str, fallback: bool) -> bool:
+        result = self._run(
+            [
+                "busctl",
+                "--system",
+                "get-property",
+                "org.bluez",
+                self._adapter_path(),
+                "org.bluez.Adapter1",
+                name,
+            ]
+        )
+        if getattr(result, "returncode", 127) != 0:
+            return fallback
+        output = str(getattr(result, "stdout", "")).strip().lower()
+        if output.endswith("true"):
+            return True
+        if output.endswith("false"):
+            return False
+        return fallback
+
     def _unblock_soft_rfkill(self) -> bool:
         """Clear software-only Bluetooth blocks; never override a hard block."""
 
@@ -167,6 +208,10 @@ class BluetoothManager:
         up = bool(re.search(r"^\s*UP\b", output, re.MULTILINE))
         discoverable = "ISCAN" in flags or "DISCOVERABLE" in flags or "PSCAN" in flags
         pairable = "PSCAN" in flags or "PAIRABLE" in flags
+        # BlueZ keeps its own Discoverable/Pairable properties. hciconfig scan
+        # flags alone do not reflect them on newer BlueZ releases.
+        discoverable = self._adapter_bool_property("Discoverable", discoverable)
+        pairable = self._adapter_bool_property("Pairable", pairable)
 
         bridge_out = str(
             getattr(self._run(["ip", "-o", "link", "show", self.config.bridge]), "stdout", "")
@@ -261,6 +306,8 @@ class BluetoothManager:
         else:
             scan = "noscan"
         self._checked(["hciconfig", self.config.adapter, scan])
+        self._set_adapter_property("Discoverable", self.config.discoverable)
+        self._set_adapter_property("Pairable", self.config.pairable)
         return name
 
     # -- PAN ------------------------------------------------------------
