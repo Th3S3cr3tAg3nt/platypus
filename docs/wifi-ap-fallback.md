@@ -97,7 +97,21 @@ fallback decision.
 - There is no route between `br1` and `br0`, and no NAT to upstream networks.
   This is a management plane, not an internet hotspot.
 - `wlan0` cannot be a Wi-Fi client and AP at the same time. Stop any
-  `wpa_supplicant`/NetworkManager client use of `wlan0` before starting the AP.
+  `wpa_supplicant`/NetworkManager client use of `wlan0` before starting the AP:
+
+  ```bash
+  sudo nmcli connection down <wlan0-client-profile>   # e.g. netplan-wlan0-<SSID>
+  sudo platypus wifi start
+  # ... use the AP ...
+  sudo platypus wifi stop
+  sudo nmcli connection up <wlan0-client-profile>
+  ```
+
+  **If SSH reaches the Pi over `wlan0`, it will drop while the AP is on.** Use a
+  Bluetooth PAN client or the serial console as the management path for the
+  test, and restore the Wi-Fi client as shown before finishing. Hostapd treats
+  SIGHUP as a reload, so a stray foreground `hostapd` can survive a disconnected
+  SSH session—verify with `pgrep -a -x hostapd` after stopping.
 - Keep the default web PIN changed in `config/config.yaml`; the AP passphrase
   is separate from the web PIN and from the Bluetooth pairing PIN.
 
