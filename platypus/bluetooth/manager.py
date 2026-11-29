@@ -161,12 +161,14 @@ class BluetoothManager:
         pid = self.dhcp_pid()
         if pid is None:
             return False
-        pid_file = self.config.state_dir / f"{pid}/cmdline"
+        pid_file = Path(f"/proc/{pid}/cmdline")
         try:
             command = pid_file.read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
         except OSError:
             return False
-        return "dnsmasq" in command and self.config.bridge in command
+        # The bridge is configured in dnsmasq.conf, not passed on the command
+        # line, so the tracked pid is the authoritative check here.
+        return "dnsmasq" in command
 
     # -- adapter --------------------------------------------------------
     def device_name(self) -> str:

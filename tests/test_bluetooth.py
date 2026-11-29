@@ -1,3 +1,4 @@
+import os
 import subprocess
 from pathlib import Path
 
@@ -108,6 +109,28 @@ def test_stop_network_unregisters_and_deletes_bridge(tmp_path: Path):
     assert ["busctl", "--system", "call", "org.bluez", "/org/bluez/hci0",
             "org.bluez.NetworkServer1", "Unregister", "s", "nap"] in runner.commands
     assert ["ip", "link", "delete", "br0"] in runner.commands
+
+
+def test_dhcp_running_checks_the_tracked_process(tmp_path: Path):
+    manager, _runner = make_manager(tmp_path)
+    pid_file = tmp_path / "state" / "bluetooth" / "dnsmasq.pid"
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
+
+    # A real process whose cmdline contains "dnsmasq" and "br0" stands in for
+    # the daemon; dnsmasq reads the bridge from its config file, not argv.
+    process = subprocess.Popen(["bash", "-c", "sleep 30", "dnsmasq", "br0"])
+    try:
+        pid_file.write_text(str(process.pid), encoding="utf-8")
+        assert manager.dhcp_running() is True
+    finally:
+        process.terminate()
+        process.wait(timeout=5)
+
+    pid_file.write_text(str(os.getpid()), encoding="utf-8")
+    assert manager.dhcp_running() is False
+
+    pid_file.write_text("99999999", encoding="utf-8")
+    assert manager.dhcp_running() is False
 
 
 def test_command_failure_raises_bluetooth_error(tmp_path: Path):
