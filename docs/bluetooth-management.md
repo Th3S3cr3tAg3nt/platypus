@@ -94,6 +94,11 @@ ip addr show bnep0          # should show a 10.42.0.x address
 If NetworkManager is unavailable, use `sudo bt-pan client <address>` followed
 by `sudo dhclient -v bnep0`.
 
+On Ubuntu desktop you can do the same from the GUI: pair with `Platypus-XXXX`
+under **Settings → Bluetooth**, then open the paired device's network options
+and enable **Tether** (PANU). That creates the same `bnep0` link and 10.42.0.x
+lease; the `nmcli` commands above are the scriptable equivalent.
+
 ### Windows laptop
 
 Settings → **Bluetooth & devices** → pair with `Platypus-XXXX`, then expand the
@@ -240,6 +245,7 @@ sudo nmcli connection up PlatypusPAN
     -> connected; bnep0 received a 10.42.0.x lease
 sudo platypus bluetooth trust 18:1D:EA:8A:F1:0F
     -> Trusted: yes; `untrust` returned it to Trusted: no
+Ubuntu GUI paired-device Tether                     -> bnep0 up, PAN reachable
 curl -u platypus:123456 http://10.42.0.1:8080/api/status  -> 200
 curl http://10.42.0.1:8080/                              -> 401
 /, /modes, /payloads, /loot, /logs                        -> 200 with auth
