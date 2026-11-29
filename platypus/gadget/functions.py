@@ -91,7 +91,8 @@ def _configure_mass_storage(fs: FsAdapter, function_dir: str, options: Dict[str,
     backing_file = options.get("backing_file") or options.get("file")
     if not backing_file:
         raise MassStorageBackingMissing("mass_storage requires a backing file")
-    fs.mkdir(f"{function_dir}/lun.0")
+    # configfs creates lun.0 automatically with mass_storage.usb0.
+    fs.mkdir(f"{function_dir}/lun.0", exist_ok=True)
     fs.write_text(f"{function_dir}/lun.0/file", str(backing_file))
     for key in ("ro", "removable", "cdrom"):
         if key in options:

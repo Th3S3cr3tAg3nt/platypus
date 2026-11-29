@@ -55,6 +55,21 @@ def test_validate_request_rejects_missing_backing_file(tmp_path: Path):
         validate_request(request, tmp_path)
 
 
+def test_create_function_mass_storage_tolerates_preexisting_lun(tmp_path: Path):
+    """configfs auto-creates lun.0 when mass_storage.usb0 is created."""
+    (tmp_path / "disk.img").write_bytes(b"\0" * 16)
+    fs = MemoryFS()
+    fs.mkdir("platypus/functions/mass_storage.usb0/lun.0", parents=True)
+    request = FunctionRequest("mass_storage", {"file": "disk.img"})
+
+    name = create_function(fs, "platypus", request, tmp_path)
+
+    assert name == "mass_storage.usb0"
+    assert fs.read_text("platypus/functions/mass_storage.usb0/lun.0/file") == str(
+        tmp_path / "disk.img"
+    )
+
+
 def test_create_function_writes_hid_attributes():
     fs = MemoryFS()
     name = create_function(fs, "platypus", FunctionRequest("hid"), Path("/opt/platypus"))
