@@ -9,6 +9,7 @@ from platypus.payloads.ducky import (
     char_report,
     key_code,
     parse_script,
+    validate_script,
 )
 from platypus.payloads.errors import DuckySyntaxError, PayloadError
 
@@ -61,6 +62,15 @@ def test_parse_script_ignores_comments_and_preserves_string_spacing():
     assert commands[0].args == ["Hello  world"]
     assert commands[1].args == ["ALT", "DEL"]
     assert commands[2].line == 5
+
+
+def test_validate_script_rejects_unknown_commands_and_bad_delays():
+    assert len(validate_script("REM ok\nSTRING hello\nDELAY 20\n")) == 2
+
+    with pytest.raises(DuckySyntaxError, match="unknown command"):
+        validate_script("NOT_A_COMMAND foo\n")
+    with pytest.raises(DuckySyntaxError, match="expected an integer"):
+        validate_script("DELAY nope\n")
 
 
 def test_char_report_and_key_code_mappings():

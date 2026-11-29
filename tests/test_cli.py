@@ -1,6 +1,7 @@
 import subprocess
 from pathlib import Path
 
+from platypus.bluetooth import BluetoothStatus
 from platypus.cli import main
 from platypus.gadget.configfs import MemoryFS
 from platypus.modes import write_active_mode
@@ -46,6 +47,7 @@ def test_status_command_does_not_crash_without_configfs(capsys):
     assert main(["status"]) == 0
     output = capsys.readouterr().out
     assert "Platypus status" in output
+    assert "Bluetooth UI" in output
     assert "USB gadget:" in output
 
 
@@ -151,3 +153,57 @@ def test_boot_no_payloads_does_not_touch_hid(monkeypatch, tmp_path: Path, capsys
     output = capsys.readouterr().out
     assert "defined (not run)" in output
     assert "switched active mode to arming" in output
+
+
+def test_bluetooth_status_command(monkeypatch, tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+
+    class FakeManager:
+        def __init__(self, config):
+            self.config = config
+
+        def device_name(self):
+            return "Platypus-TEST"
+
+        def status(self):
+            return BluetoothStatus(
+                adapter="hci0",
+                address="AA:BB:CC:DD:EE:FF",
+                name="Platypus-TEST",
+                up=True,
+                bridge="br0",
+            )
+
+    monkeypatch.setattr("platypus.cli.BluetoothManager", FakeManager)
+
+    assert main(["bluetooth", "status", "--root", str(root)]) == 0
+    output = capsys.readouterr().out
+    assert "Bluetooth name: Platypus-TEST" in output
+    assert "PAN server" in output
+    assert "Web UI" in output
+
+
+def test_bluetooth_network_start_command(monkeypatch, tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+    calls = []
+
+    class FakeManager:
+        def __init__(self, config):
+            self.config = config
+
+        def start_network(self):
+            calls.append("start")
+            return BluetoothStatus(adapter="hci0", pan_registered=True, bridge_up=True)
+
+        def stop_network(self):
+            calls.append("stop")
+
+    monkeypatch.setattr("platypus.cli.BluetoothManager", FakeManager)
+
+    assert main(["bluetooth", "network", "start", "--root", str(root)]) == 0
+    assert "Bluetooth PAN started" in capsys.readouterr().out
+    assert calls == ["start"]
+
+    assert main(["bluetooth", "network", "stop", "--root", str(root)]) == 0
+    assert "Bluetooth PAN stopped" in capsys.readouterr().out
+    assert calls == ["start", "stop"]

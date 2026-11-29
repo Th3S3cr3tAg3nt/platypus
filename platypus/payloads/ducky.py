@@ -356,3 +356,44 @@ def _positive_int(command: DuckyCommand, default: int) -> int:
 def _require_context(command: DuckyCommand, context: Any) -> None:
     if context is None:
         raise PayloadError(f"line {command.line}: extension {command.name!r} needs a payload context")
+
+
+def validate_script(text: str) -> List[DuckyCommand]:
+    """Parse and validate commands without opening a HID device.
+
+    This is intentionally stricter than :func:`parse_script`: unknown commands,
+    malformed numeric arguments and unknown keys are reported with line
+    numbers so ``platypus payload validate`` and the web editor can catch typos
+    safely.
+    """
+
+    commands = parse_script(text)
+    for command in commands:
+        name = command.name
+        args = command.args
+        if name in {"DEFAULT_DELAY", "DEFAULTDELAY", "DELAY", "PAUSE", "REPEAT"}:
+            _positive_int(command, 0)
+        elif name in {"STRING", "TYPE", "STRINGLN", "LED", "SWITCH_MODE", "RUN_PYTHON", "RUN_BASH"}:
+            continue
+        elif name == "WAIT_FOR_IP":
+            if len(args) > 1:
+                try:
+                    float(args[1])
+                except ValueError as exc:
+                    raise DuckySyntaxError(
+                        f"line {command.line}: expected a timeout, got {args[1]!r}"
+                    ) from exc
+        elif name == "LOOT":
+            if len(args) < 2:
+                raise DuckySyntaxError(f"line {command.line}: LOOT needs a name and content")
+        elif name in MODIFIER_BITS:
+            if not args:
+                raise DuckySyntaxError(f"line {command.line}: {name} needs a key")
+            for token in args:
+                if token.upper() not in MODIFIER_BITS:
+                    key_code(token)
+        elif name in KEY_NAMES:
+            continue
+        else:
+            raise DuckySyntaxError(f"line {command.line}: unknown command {name!r}")
+    return commands

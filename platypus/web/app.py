@@ -1,0 +1,369 @@
+"""Authenticated management web UI for Platypus.
+
+The application is created with an explicit :class:`~platypus.config.Config`
+so it can be exercised in tests against a temporary install root.  It is
+served from the Bluetooth bridge IP by default, but the bind host is
+configurable for local validation.
+"""
+
+import base64
+import hmac
+import os
+import time
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Union
+
+import yaml
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.templating import Jinja2Templates
+
+from ..bluetooth import BluetoothManager
+from ..config import Config, load_config
+from ..gadget import GadgetManager
+from ..gadget.errors import GadgetError
+from ..modes import MODE_SUFFIXES, list_modes, load_mode, read_active_mode, write_active_mode
+from ..payloads import (
+    PayloadContext,
+    PayloadError,
+    PayloadRunner,
+    infer_payload_type,
+    validate_script,
+)
+
+MAX_FILE_BYTES = 512 * 1024
+TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+
+
+def _auth_error() -> HTTPException:
+    return HTTPException(
+        status_code=401,
+        detail="Authentication required",
+        headers={"WWW-Authenticate": 'Basic realm="Platypus", charset="UTF-8"'},
+    )
+
+
+def _safe_relative(base: Path, raw: str) -> Path:
+    if not raw or "\x00" in raw:
+        raise HTTPException(status_code=400, detail="empty or invalid path")
+    candidate = Path(raw)
+    if candidate.is_absolute() or ".." in candidate.parts:
+        raise HTTPException(status_code=400, detail="path must stay inside the install root")
+    target = (base / candidate).resolve()
+    try:
+        target.relative_to(base.resolve())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="path escapes the install root") from exc
+    return target
+
+
+def _list_files(base: Path, suffixes: Optional[tuple] = None) -> List[Dict[str, Any]]:
+    if not base.is_dir():
+        return []
+    entries: List[Dict[str, Any]] = []
+    for path in sorted(base.rglob("*")):
+        if not path.is_file():
+            continue
+        if suffixes and path.suffix.lower() not in suffixes:
+            continue
+        stat = path.stat()
+        entries.append(
+            {
+                "path": str(path.relative_to(base)),
+                "name": path.name,
+                "size": stat.st_size,
+                "mtime": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stat.st_mtime)),
+            }
+        )
+    return entries
+
+
+def _read_json_sync(data: Any) -> Dict[str, Any]:
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="JSON object required")
+    return data
+
+
+def create_app(
+    config: Optional[Config] = None,
+    *,
+    templates_dir: Optional[Union[str, Path]] = None,
+) -> FastAPI:
+    """Build the management web application."""
+
+    cfg = config or load_config()
+    templates = Jinja2Templates(directory=str(templates_dir or TEMPLATES_DIR))
+    modes_dir = cfg.root / "modes"
+    payloads_dir = cfg.root / "payloads"
+    loot_dir = cfg.root / "state" / "loot"
+
+    app = FastAPI(title="Platypus Management", docs_url=None, redoc_url=None)
+
+    def require_auth(request: Request) -> None:
+        if not cfg.web.auth_enabled:
+            return
+        header = request.headers.get("authorization", "")
+        if not header.lower().startswith("basic "):
+            raise _auth_error()
+        try:
+            decoded = base64.b64decode(header.split(None, 1)[1], validate=True).decode("utf-8")
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise _auth_error() from exc
+        username, separator, password = decoded.partition(":")
+        if not separator:
+            raise _auth_error()
+        if not hmac.compare_digest(username.encode("utf-8"), cfg.web.user.encode("utf-8")) or not hmac.compare_digest(
+            password.encode("utf-8"), cfg.web.pin.encode("utf-8")
+        ):
+            raise _auth_error()
+
+    def page(request: Request, template: str, **context: Any) -> HTMLResponse:
+        shared = {
+            "request": request,
+            "cfg": cfg,
+            "active_mode": read_active_mode(modes_dir),
+            "web_url": cfg.web_url(),
+            "max_file_bytes": MAX_FILE_BYTES,
+        }
+        shared.update(context)
+        return templates.TemplateResponse(request=request, name=template, context=shared)
+
+    def gadget_lines() -> List[str]:
+        try:
+            return GadgetManager(install_root=cfg.root).status().render().splitlines()
+        except GadgetError as exc:
+            return [f"Gadget status unavailable: {exc}"]
+
+    def bluetooth_status() -> List[str]:
+        try:
+            return BluetoothManager(cfg.bluetooth).status().render().splitlines()
+        except Exception as exc:  # management UI must stay up if BlueZ is absent
+            return [f"Bluetooth status unavailable: {exc}"]
+
+    @app.get("/", response_class=HTMLResponse)
+    async def dashboard(request: Request, _: None = Depends(require_auth)) -> HTMLResponse:
+        return page(
+            request,
+            "dashboard.html",
+            gadget=gadget_lines(),
+            bluetooth=bluetooth_status(),
+        )
+
+    @app.get("/api/status")
+    async def api_status(_: None = Depends(require_auth)) -> JSONResponse:
+        try:
+            bluetooth = asdict(BluetoothManager(cfg.bluetooth).status())
+        except Exception as exc:
+            bluetooth = {"error": str(exc)}
+        try:
+            gadget = asdict(GadgetManager(install_root=cfg.root).status())
+        except (GadgetError, OSError) as exc:
+            gadget = {"error": str(exc)}
+        return JSONResponse(
+            {
+                "version": "management-1",
+                "active_mode": read_active_mode(modes_dir),
+                "gadget": gadget,
+                "bluetooth": bluetooth,
+                "web_url": cfg.web_url(),
+            }
+        )
+
+    # -- modes ----------------------------------------------------------
+    @app.get("/modes", response_class=HTMLResponse)
+    async def modes_page(request: Request, _: None = Depends(require_auth)) -> HTMLResponse:
+        modes = []
+        for mode in list_modes(modes_dir, install_root=cfg.root):
+            modes.append(
+                {
+                    "name": mode.name,
+                    "description": mode.description,
+                    "usb": ", ".join(item.name for item in mode.usb.functions),
+                    "payloads": len(mode.payload),
+                    "file": str(mode.source.relative_to(modes_dir)) if mode.source else "",
+                }
+            )
+        return page(request, "modes.html", modes=modes, files=_list_files(modes_dir, MODE_SUFFIXES))
+
+    @app.get("/modes/edit", response_class=HTMLResponse)
+    async def mode_edit(
+        request: Request, path: str, _: None = Depends(require_auth)
+    ) -> HTMLResponse:
+        target = _safe_relative(modes_dir, path)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="mode not found")
+        content = target.read_text(encoding="utf-8", errors="replace")
+        return page(request, "editor.html", kind="mode", path=path, content=content)
+
+    @app.put("/api/modes/{path:path}")
+    async def mode_save(
+        path: str, request: Request, _: None = Depends(require_auth)
+    ) -> JSONResponse:
+        data = _read_json_sync(await request.json())
+        content = data.get("content")
+        if not isinstance(content, str) or len(content.encode("utf-8")) > MAX_FILE_BYTES:
+            raise HTTPException(status_code=400, detail="invalid content")
+        try:
+            parsed = yaml.safe_load(content)
+        except yaml.YAMLError as exc:
+            raise HTTPException(status_code=400, detail=f"invalid YAML: {exc}") from exc
+        if not isinstance(parsed, dict) or "usb" not in parsed:
+            raise HTTPException(status_code=400, detail="mode must be a mapping with a 'usb' section")
+        target = _safe_relative(modes_dir, path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        return JSONResponse({"ok": True, "path": path})
+
+    @app.post("/api/modes")
+    async def mode_upload(request: Request, _: None = Depends(require_auth)) -> JSONResponse:
+        data = _read_json_sync(await request.json())
+        name = str(data.get("name", "")).strip()
+        content = data.get("content")
+        if not name or not isinstance(content, str):
+            raise HTTPException(status_code=400, detail="name and content are required")
+        target = _safe_relative(modes_dir, name)
+        if not target.suffix:
+            target = target.with_suffix(".yaml")
+        if len(content.encode("utf-8")) > MAX_FILE_BYTES:
+            raise HTTPException(status_code=400, detail="file is too large")
+        try:
+            parsed = yaml.safe_load(content)
+        except yaml.YAMLError as exc:
+            raise HTTPException(status_code=400, detail=f"invalid YAML: {exc}") from exc
+        if not isinstance(parsed, dict) or "usb" not in parsed:
+            raise HTTPException(status_code=400, detail="mode must be a mapping with a 'usb' section")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        return JSONResponse({"ok": True, "path": str(target.relative_to(modes_dir))})
+
+    @app.post("/api/modes/{path:path}/activate")
+    async def mode_activate(
+        path: str, _: None = Depends(require_auth)
+    ) -> JSONResponse:
+        target = _safe_relative(modes_dir, path)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="mode not found")
+        try:
+            mode = load_mode(target, install_root=cfg.root)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        write_active_mode(modes_dir, mode.name)
+        return JSONResponse({"ok": True, "active": mode.name})
+
+    @app.post("/api/modes/{path:path}/delete")
+    async def mode_delete(path: str, _: None = Depends(require_auth)) -> JSONResponse:
+        target = _safe_relative(modes_dir, path)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="mode not found")
+        target.unlink()
+        return JSONResponse({"ok": True})
+
+    # -- payloads -------------------------------------------------------
+    @app.get("/payloads", response_class=HTMLResponse)
+    async def payloads_page(request: Request, _: None = Depends(require_auth)) -> HTMLResponse:
+        files = []
+        for entry in _list_files(payloads_dir):
+            item = dict(entry)
+            item["type"] = infer_payload_type(entry["path"])
+            files.append(item)
+        return page(request, "payloads.html", files=files)
+
+    @app.get("/payloads/edit", response_class=HTMLResponse)
+    async def payload_edit(
+        request: Request, path: str, _: None = Depends(require_auth)
+    ) -> HTMLResponse:
+        target = _safe_relative(payloads_dir, path)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="payload not found")
+        content = target.read_text(encoding="utf-8", errors="replace")
+        return page(request, "editor.html", kind="payload", path=path, content=content)
+
+    @app.put("/api/payloads/{path:path}")
+    async def payload_save(
+        path: str, request: Request, _: None = Depends(require_auth)
+    ) -> JSONResponse:
+        data = _read_json_sync(await request.json())
+        content = data.get("content")
+        if not isinstance(content, str) or len(content.encode("utf-8")) > MAX_FILE_BYTES:
+            raise HTTPException(status_code=400, detail="invalid content")
+        target = _safe_relative(payloads_dir, path)
+        if infer_payload_type(target) == "ducky":
+            try:
+                validate_script(content)
+            except PayloadError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        return JSONResponse({"ok": True, "path": path})
+
+    @app.post("/api/payloads")
+    async def payload_upload(request: Request, _: None = Depends(require_auth)) -> JSONResponse:
+        data = _read_json_sync(await request.json())
+        name = str(data.get("name", "")).strip()
+        content = data.get("content")
+        if not name or not isinstance(content, str):
+            raise HTTPException(status_code=400, detail="name and content are required")
+        if len(content.encode("utf-8")) > MAX_FILE_BYTES:
+            raise HTTPException(status_code=400, detail="file is too large")
+        target = _safe_relative(payloads_dir, name)
+        if infer_payload_type(target) == "ducky":
+            try:
+                validate_script(content)
+            except PayloadError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        return JSONResponse({"ok": True, "path": str(target.relative_to(payloads_dir))})
+
+    @app.post("/api/payloads/{path:path}/run")
+    async def payload_run(path: str, _: None = Depends(require_auth)) -> JSONResponse:
+        target = _safe_relative(payloads_dir, path)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="payload not found")
+        context = PayloadContext(cfg.root, mode_name=read_active_mode(modes_dir) or "manual")
+        result = PayloadRunner(context).run_one(
+            {"type": infer_payload_type(target), "file": str(target)}
+        )
+        return JSONResponse(asdict(result))
+
+    @app.post("/api/payloads/{path:path}/delete")
+    async def payload_delete(path: str, _: None = Depends(require_auth)) -> JSONResponse:
+        target = _safe_relative(payloads_dir, path)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="payload not found")
+        target.unlink()
+        return JSONResponse({"ok": True})
+
+    # -- loot and logs --------------------------------------------------
+    @app.get("/loot", response_class=HTMLResponse)
+    async def loot_page(request: Request, _: None = Depends(require_auth)) -> HTMLResponse:
+        return page(request, "loot.html", files=_list_files(loot_dir))
+
+    @app.get("/api/loot/{path:path}/download")
+    async def loot_download(path: str, _: None = Depends(require_auth)) -> FileResponse:
+        target = _safe_relative(loot_dir, path)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="loot file not found")
+        return FileResponse(target, filename=target.name, media_type="application/octet-stream")
+
+    @app.post("/api/loot/{path:path}/delete")
+    async def loot_delete(path: str, _: None = Depends(require_auth)) -> JSONResponse:
+        target = _safe_relative(loot_dir, path)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="loot file not found")
+        target.unlink()
+        return JSONResponse({"ok": True})
+
+    @app.get("/logs", response_class=HTMLResponse)
+    async def logs_page(request: Request, _: None = Depends(require_auth)) -> HTMLResponse:
+        log_path = cfg.root / "state" / "platypus.log"
+        lines: List[str] = []
+        if log_path.is_file():
+            try:
+                lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]
+            except OSError:
+                lines = []
+        return page(request, "logs.html", lines=lines, log_path=str(log_path))
+
+    return app

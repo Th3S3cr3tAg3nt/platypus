@@ -19,6 +19,8 @@ from .gadget import (
     load_profile,
     run_preflight,
 )
+from .bluetooth import BluetoothError, BluetoothManager
+from .config import load_config
 from .gadget.errors import GadgetError, InvalidSpec
 from .gadget.functions import FUNCTIONS
 from .gadget.manager import DEFAULT_GADGET_NAME, DEFAULT_INSTALL_ROOT, parse_id
@@ -30,8 +32,10 @@ from .payloads import (
     PayloadError,
     PayloadRunner,
     infer_payload_type,
-    parse_script,
+    validate_script,
 )
+from .web.errors import WebError
+from .web.server import serve
 
 
 def _arg_id(value: str) -> int:
@@ -46,20 +50,97 @@ def cmd_version(_args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_status(_args: argparse.Namespace) -> int:
+def cmd_status(args: argparse.Namespace) -> int:
+    root = Path(getattr(args, "root", DEFAULT_INSTALL_ROOT))
+    cfg = load_config(root)
     print("Platypus status")
     print(f"  Version       : {__version__}")
-    active = Path("/opt/platypus/modes/active")
+    active = root / "modes" / "active"
     if active.exists():
         print(f"  Active mode   : {active.read_text(encoding='utf-8').strip()}")
     else:
         print("  Active mode   : (not set)")
-    print("  Bluetooth UI  : not yet implemented (Phase 4)")
+    print(f"  Bluetooth UI  : {cfg.web_url() if cfg.web.enabled else 'disabled'}")
     print("USB gadget:")
     try:
-        print(GadgetManager().status().render())
+        print(GadgetManager(install_root=root).status().render())
     except GadgetError as exc:
         print(f"  Gadget status unavailable: {exc}")
+    return 0
+
+
+def _config_for(args: argparse.Namespace):
+    return load_config(getattr(args, "root", DEFAULT_INSTALL_ROOT))
+
+
+def cmd_bluetooth_status(args: argparse.Namespace) -> int:
+    cfg = _config_for(args)
+    if not cfg.bluetooth.enabled:
+        print("Bluetooth is disabled in config")
+        return 0
+    manager = BluetoothManager(cfg.bluetooth)
+    print(f"Bluetooth name: {manager.device_name()}")
+    print(manager.status().render())
+    print(f"  Web UI        : {cfg.web_url()}")
+    return 0
+
+
+def cmd_bluetooth_configure(args: argparse.Namespace) -> int:
+    cfg = _config_for(args)
+    try:
+        name = BluetoothManager(cfg.bluetooth).configure_adapter()
+    except BluetoothError as exc:
+        return _handle_error(exc)
+    print(f"Bluetooth adapter configured as {name}")
+    return 0
+
+
+def cmd_bluetooth_network_start(args: argparse.Namespace) -> int:
+    cfg = _config_for(args)
+    try:
+        status = BluetoothManager(cfg.bluetooth).start_network()
+    except BluetoothError as exc:
+        return _handle_error(exc)
+    print("Bluetooth PAN started")
+    print(status.render())
+    return 0
+
+
+def cmd_bluetooth_network_stop(args: argparse.Namespace) -> int:
+    cfg = _config_for(args)
+    try:
+        BluetoothManager(cfg.bluetooth).stop_network()
+    except BluetoothError as exc:
+        return _handle_error(exc)
+    print("Bluetooth PAN stopped")
+    return 0
+
+
+def cmd_bluetooth_start(args: argparse.Namespace) -> int:
+    cfg = _config_for(args)
+    manager = BluetoothManager(cfg.bluetooth)
+    try:
+        status = manager.start_network()
+        print("Bluetooth PAN started")
+        print(status.render())
+        print(f"Web UI: {cfg.web_url()}")
+        if not getattr(args, "no_web", False):
+            serve(cfg, host=getattr(args, "host", None), port=getattr(args, "port", None))
+    except (BluetoothError, WebError, OSError) as exc:
+        return _handle_error(exc)
+    return 0
+
+
+def cmd_bluetooth_stop(args: argparse.Namespace) -> int:
+    return cmd_bluetooth_network_stop(args)
+
+
+def cmd_bluetooth_web(args: argparse.Namespace) -> int:
+    cfg = _config_for(args)
+    try:
+        serve(cfg, host=getattr(args, "host", None), port=getattr(args, "port", None))
+    except (WebError, OSError) as exc:
+        return _handle_error(exc)
     return 0
 
 
@@ -283,7 +364,7 @@ def cmd_payload_validate(args: argparse.Namespace) -> int:
         return _handle_error(PayloadError(f"payload file does not exist: {path}"))
     try:
         if payload_type in {"ducky", "duckyscript"}:
-            commands = parse_script(path.read_text(encoding="utf-8"))
+            commands = validate_script(path.read_text(encoding="utf-8"))
             print(f"DuckyScript OK: {path} ({len(commands)} commands)")
         else:
             print(f"{payload_type} payload OK: {path}")
@@ -314,7 +395,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("version", help="Show version")
-    sub.add_parser("status", help="Show current status")
+    status = sub.add_parser("status", help="Show current status")
+    _add_root_argument(status)
     boot = sub.add_parser("boot", help="Boot-time orchestrator (used by systemd)")
     _add_root_argument(boot)
     boot.add_argument(
@@ -392,6 +474,45 @@ def build_parser() -> argparse.ArgumentParser:
     _add_root_argument(payload_run)
     payload_run.set_defaults(handler=cmd_payload_run)
 
+    bluetooth = sub.add_parser("bluetooth", help="Bluetooth adapter, PAN and web UI")
+    bluetooth_sub = bluetooth.add_subparsers(dest="bluetooth_command")
+
+    bluetooth_status = bluetooth_sub.add_parser("status", help="Show adapter/PAN status")
+    _add_root_argument(bluetooth_status)
+    bluetooth_status.set_defaults(handler=cmd_bluetooth_status)
+
+    bluetooth_configure = bluetooth_sub.add_parser("configure", help="Set adapter name/discovery")
+    _add_root_argument(bluetooth_configure)
+    bluetooth_configure.set_defaults(handler=cmd_bluetooth_configure)
+
+    bluetooth_network = bluetooth_sub.add_parser("network", help="Manage the Bluetooth PAN")
+    network_sub = bluetooth_network.add_subparsers(dest="network_command")
+
+    network_start = network_sub.add_parser("start", help="Create bridge, NAP server and DHCP")
+    _add_root_argument(network_start)
+    network_start.set_defaults(handler=cmd_bluetooth_network_start)
+
+    network_stop = network_sub.add_parser("stop", help="Remove bridge, NAP server and DHCP")
+    _add_root_argument(network_stop)
+    network_stop.set_defaults(handler=cmd_bluetooth_network_stop)
+
+    bluetooth_start = bluetooth_sub.add_parser("start", help="Start PAN and web UI (foreground)")
+    bluetooth_start.add_argument("--no-web", action="store_true", help="start PAN only")
+    bluetooth_start.add_argument("--host", default=None, help="web bind host override")
+    bluetooth_start.add_argument("--port", type=int, default=None, help="web port override")
+    _add_root_argument(bluetooth_start)
+    bluetooth_start.set_defaults(handler=cmd_bluetooth_start)
+
+    bluetooth_stop = bluetooth_sub.add_parser("stop", help="Stop PAN and web helper processes")
+    _add_root_argument(bluetooth_stop)
+    bluetooth_stop.set_defaults(handler=cmd_bluetooth_stop)
+
+    bluetooth_web = bluetooth_sub.add_parser("web", help="Run only the management web UI")
+    bluetooth_web.add_argument("--host", default=None, help="web bind host override")
+    bluetooth_web.add_argument("--port", type=int, default=None, help="web port override")
+    _add_root_argument(bluetooth_web)
+    bluetooth_web.set_defaults(handler=cmd_bluetooth_web)
+
     return parser
 
 
@@ -405,7 +526,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_status(args)
     if args.command == "boot":
         return cmd_boot(args)
-    if args.command in {"gadget", "mode", "payload"}:
+    if args.command in {"gadget", "mode", "payload", "bluetooth"}:
         handler: Any = getattr(args, "handler", None)
         if handler is None:
             parser.parse_args([args.command, "--help"])

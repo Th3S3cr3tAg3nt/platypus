@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ path }}{% endblock %}
+{% block content %}
+<h2>Edit {{ kind }}: <code>{{ path }}</code></h2>
+{% if kind == 'payload' %}
+<p class="warn small">Running DuckyScript types into the USB host. Validate syntax before applying a gadget with HID.</p>
+{% endif %}
+<div class="panel">
+  <textarea id="content" spellcheck="false">{{ content }}</textarea>
+  <div class="toolbar" style="margin-top:12px">
+    <button class="primary" onclick="saveFile({{ kind|tojson }}, {{ path|tojson }})">Save</button>
+    <button class="danger" onclick="deleteFile({{ kind|tojson }}, {{ path|tojson }})">Delete</button>
+    <span id="result"></span>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Platypus{% endblock %} · Management</title>
+  <style>
+    :root { color-scheme: dark; --bg:#11151c; --panel:#1a212b; --line:#2b3645; --text:#e8edf4; --muted:#9aa7b7; --accent:#5dd6a8; --danger:#ff7b7b; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, -apple-system, sans-serif; }
+    header { padding:18px 28px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:24px; flex-wrap:wrap; }
+    header h1 { margin:0; font-size:20px; letter-spacing:.04em; }
+    header h1 span { color:var(--accent); }
+    nav { display:flex; gap:14px; flex-wrap:wrap; }
+    nav a { color:var(--muted); text-decoration:none; }
+    nav a:hover { color:var(--text); }
+    main { max-width:1100px; margin:0 auto; padding:28px; }
+    h2 { margin-top:0; font-size:22px; }
+    .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; }
+    .card, .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:18px; }
+    .card h3 { margin:0 0 10px; font-size:14px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
+    pre, code, textarea { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; }
+    pre { margin:0; white-space:pre-wrap; word-break:break-word; color:var(--muted); font-size:13px; }
+    table { width:100%; border-collapse:collapse; }
+    th, td { padding:10px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+    th { color:var(--muted); font-size:13px; text-transform:uppercase; letter-spacing:.05em; }
+    .actions { display:flex; gap:8px; flex-wrap:wrap; }
+    button { background:#263244; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 12px; cursor:pointer; font:inherit; }
+    button:hover { border-color:var(--accent); }
+    button.primary { background:var(--accent); color:#07140f; border-color:var(--accent); font-weight:600; }
+    button.danger { color:var(--danger); }
+    input, textarea { width:100%; background:#0e131a; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:10px; }
+    textarea { min-height:55vh; resize:vertical; line-height:1.45; }
+    .toolbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:16px; }
+    .toolbar input[type=file] { width:auto; max-width:320px; }
+    .muted { color:var(--muted); }
+    .small { font-size:13px; }
+    #result { min-height:24px; margin-top:12px; color:var(--accent); }
+    #result.error { color:var(--danger); }
+    .warn { border-left:3px solid var(--danger); padding-left:12px; color:#ffd0d0; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Platypus <span>Management</span></h1>
+    <nav>
+      <a href="{{ url_for('dashboard') }}">Status</a>
+      <a href="{{ url_for('modes_page') }}">Modes</a>
+      <a href="{{ url_for('payloads_page') }}">Payloads</a>
+      <a href="{{ url_for('loot_page') }}">Loot</a>
+      <a href="{{ url_for('logs_page') }}">Logs</a>
+    </nav>
+    <span class="muted small">{{ web_url }}</span>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <script>
+    function pathFor(p) { return p.split('/').map(encodeURIComponent).join('/'); }
+
+    async function apiRequest(path, method = 'POST', body) {
+      const options = { method, headers: {} };
+      if (body !== undefined) {
+        options.headers['Content-Type'] = 'application/json';
+        options.body = JSON.stringify(body);
+      }
+      const response = await fetch(path, options);
+      let data = {};
+      try { data = await response.json(); } catch (e) { data = { detail: response.statusText }; }
+      if (!response.ok) throw new Error(data.detail || response.statusText);
+      return data;
+    }
+
+    function showResult(message, ok = true) {
+      const el = document.getElementById('result');
+      if (!el) return;
+      el.textContent = message;
+      el.className = ok ? '' : 'error';
+    }
+
+    async function activateMode(path) {
+      try {
+        const data = await apiRequest('/api/modes/' + pathFor(path) + '/activate');
+        showResult('Active mode set to ' + data.active + ' for next boot. Reloading…');
+        setTimeout(() => location.reload(), 700);
+      } catch (e) { showResult(e.message, false); }
+    }
+
+    async function saveFile(kind, path) {
+      const content = document.getElementById('content').value;
+      try {
+        await apiRequest('/api/' + kind + 's/' + pathFor(path), 'PUT', { content });
+        showResult('Saved ' + path);
+      } catch (e) { showResult(e.message, false); }
+    }
+
+    async function uploadFile(kind) {
+      const input = document.getElementById('upload-' + kind);
+      const file = input && input.files && input.files[0];
+      if (!file) return;
+      try {
+        const content = await file.text();
+        const data = await apiRequest('/api/' + kind + 's', 'POST', { name: file.name, content });
+        showResult('Uploaded ' + data.path + '. Reloading…');
+        setTimeout(() => location.reload(), 700);
+      } catch (e) { showResult(e.message, false); }
+    }
+
+    async function deleteFile(kind, path) {
+      if (!confirm('Delete ' + path + '?')) return;
+      try {
+        await apiRequest('/api/' + kind + 's/' + pathFor(path) + '/delete');
+        location.reload();
+      } catch (e) { showResult(e.message, false); }
+    }
+
+    async function runPayload(path) {
+      try {
+        showResult('Running ' + path + '…');
+        const data = await apiRequest('/api/payloads/' + pathFor(path) + '/run');
+        const detail = [data.output, data.error, ...(data.actions || [])].filter(Boolean).join('\n');
+        showResult((data.ok ? 'OK: ' : 'FAILED: ') + path + (detail ? '\n' + detail : ''), !data.ok);
+      } catch (e) { showResult(e.message, false); }
+    }
+  </script>
+</body>
+</html>

@@ -107,6 +107,8 @@ context.write_loot("result.txt", "captured")
 - `wait_for_ip(interface=None, timeout=30, interval=1)` — polling helper used
   by `WAIT_FOR_IP`.
 
+The Phase 4 management UI lists, downloads and deletes these files at `/loot`.
+
 ## CLI
 
 ```bash
@@ -141,7 +143,7 @@ sudo platypus boot --no-payloads   # gadget only, safe wiring check
 
 The runtime is covered by unit tests for parsing, HID reports, extensions,
 context helpers, runners, failure handling, orchestrator integration and CLI
-commands (82 tests total).
+commands (102 tests total after Phase 4).
 
 Hardware validation on the Pi Zero W v1.1 (kernel 6.18) confirmed:
 

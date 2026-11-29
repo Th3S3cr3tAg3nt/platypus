@@ -19,8 +19,25 @@ usb:
 bluetooth:
   enabled: true
   discoverable: true
-  pin: "123456"          # Change this
+  pairable: true
+  name: ""               # Blank derives Platypus-XXXX from the adapter address
+  bridge: br0
+  address: 10.42.0.1/24
+  dhcp_start: 10.42.0.2
+  dhcp_end: 10.42.0.50
+  dhcp_netmask: 255.255.255.0
+  dhcp_lease: 24h
+  pin: "123456"          # Web UI PIN; change this
   web_port: 8080
+
+# Optional web overrides (defaults live in platypus.config.WebConfig):
+# web:
+#   enabled: true
+#   host: auto           # auto binds to the Bluetooth bridge address
+#   port: 8080
+#   auth_enabled: true
+#   user: platypus
+#   pin: "change-me"
 
 logging:
   level: INFO

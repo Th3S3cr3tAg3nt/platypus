@@ -31,3 +31,6 @@ platypus = "platypus.cli:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["platypus*"]
+
+[tool.setuptools.package-data]
+"platypus.web" = ["templates/*.html"]

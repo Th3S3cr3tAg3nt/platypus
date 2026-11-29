@@ -1,0 +1,285 @@
+"""Bluetooth adapter and PAN setup for the management plane.
+
+The manager intentionally shells out to the small, well-known BlueZ and
+iproute2 command-line tools instead of adding a D-Bus dependency.  Every
+command is injectable so unit tests can exercise configuration and teardown
+without touching a real adapter.
+"""
+
+import re
+import shutil
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence
+
+from ..config import BluetoothConfig
+from .errors import BluetoothError
+
+CommandRunner = Callable[[List[str]], Any]
+ProcessScanner = Callable[[], List[str]]
+
+
+def _default_runner(argv: Sequence[str]) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        list(argv),
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+
+
+def _default_process_scan() -> List[str]:
+    commands: List[str] = []
+    for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            raw = cmdline.read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+        except OSError:
+            continue
+        commands.append(raw.strip())
+    return commands
+
+
+@dataclass
+class BluetoothStatus:
+    """Read-only snapshot of adapter, PAN and DHCP state."""
+
+    adapter: str
+    address: str = ""
+    name: str = ""
+    up: bool = False
+    discoverable: bool = False
+    pairable: bool = False
+    pan_registered: bool = False
+    bridge: str = "br0"
+    bridge_address: str = ""
+    bridge_up: bool = False
+    dhcp_running: bool = False
+
+    def render(self) -> str:
+        lines = [
+            f"  Adapter       : {self.adapter}",
+            f"  Address       : {self.address or '(unknown)'}",
+            f"  Name          : {self.name or '(unknown)'}",
+            f"  Powered       : {'yes' if self.up else 'no'}",
+            f"  Discoverable  : {'yes' if self.discoverable else 'no'}",
+            f"  Pairable      : {'yes' if self.pairable else 'no'}",
+            f"  PAN server    : {'registered' if self.pan_registered else 'not registered'}",
+            f"  Bridge        : {self.bridge} ({'up' if self.bridge_up else 'down'})",
+            f"  Bridge IP     : {self.bridge_address or '(none)'}",
+            f"  DHCP/DNS      : {'running' if self.dhcp_running else 'stopped'}",
+        ]
+        return "\n".join(lines)
+
+
+class BluetoothManager:
+    """Configure the local Bluetooth adapter and a private PAN bridge."""
+
+    def __init__(
+        self,
+        config: BluetoothConfig,
+        *,
+        runner: Optional[CommandRunner] = None,
+        process_scan: Optional[ProcessScanner] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.config = config
+        self.runner = runner or _default_runner
+        self.process_scan = process_scan or _default_process_scan
+        self.sleep_fn = sleep_fn
+
+    # -- command helpers ------------------------------------------------
+    def _run(self, argv: Sequence[str]) -> Any:
+        try:
+            result = self.runner(list(argv))
+        except (OSError, subprocess.SubprocessError) as exc:
+            return subprocess.CompletedProcess(list(argv), 127, "", str(exc))
+        if result is None:
+            return subprocess.CompletedProcess(list(argv), 127, "", "no result")
+        return result
+
+    def _checked(self, argv: Sequence[str]) -> Any:
+        result = self._run(argv)
+        if getattr(result, "returncode", 127) != 0:
+            error = str(getattr(result, "stderr", "") or "").strip()
+            raise BluetoothError(
+                f"command failed ({' '.join(argv)}): {error or 'exit ' + str(result.returncode)}"
+            )
+        return result
+
+    # -- status ---------------------------------------------------------
+    def status(self) -> BluetoothStatus:
+        output = str(getattr(self._run(["hciconfig", "-a", self.config.adapter]), "stdout", ""))
+        address_match = re.search(r"BD Address:\s*([0-9A-Fa-f:]+)", output)
+        name_match = re.search(r"^\s*Name:\s*['\"]?([^'\"\n]+?)['\"]?\s*$", output, re.MULTILINE)
+        flags = output.upper()
+        up = bool(re.search(r"^\s*UP\b", output, re.MULTILINE))
+        discoverable = "ISCAN" in flags or "DISCOVERABLE" in flags or "PSCAN" in flags
+        pairable = "PSCAN" in flags or "PAIRABLE" in flags
+
+        bridge_out = str(
+            getattr(self._run(["ip", "-o", "link", "show", self.config.bridge]), "stdout", "")
+        )
+        bridge_up = "UP" in bridge_out.upper()
+        addr_out = str(
+            getattr(self._run(["ip", "-o", "-4", "addr", "show", "dev", self.config.bridge]), "stdout", "")
+        )
+        addr_match = re.search(r"\binet\s+(\S+)", addr_out)
+
+        return BluetoothStatus(
+            adapter=self.config.adapter,
+            address=address_match.group(1) if address_match else "",
+            name=name_match.group(1).strip() if name_match else "",
+            up=up,
+            discoverable=discoverable,
+            pairable=pairable,
+            pan_registered=self.pan_registered(),
+            bridge=self.config.bridge,
+            bridge_address=addr_match.group(1) if addr_match else "",
+            bridge_up=bridge_up,
+            dhcp_running=self.dhcp_running(),
+        )
+
+    def pan_registered(self) -> bool:
+        for command in self.process_scan():
+            if "bt-network" in command and "--server" in command and "nap" in command:
+                return True
+            if "bt-network" in command and "-s" in command and "nap" in command:
+                return True
+        return False
+
+    def dhcp_pid(self) -> Optional[int]:
+        pid_file = self.config.state_dir / "dnsmasq.pid"
+        try:
+            return int(pid_file.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            return None
+
+    def dhcp_running(self) -> bool:
+        pid = self.dhcp_pid()
+        if pid is None:
+            return False
+        pid_file = self.config.state_dir / f"{pid}/cmdline"
+        try:
+            command = pid_file.read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+        except OSError:
+            return False
+        return "dnsmasq" in command and self.config.bridge in command
+
+    # -- adapter --------------------------------------------------------
+    def device_name(self) -> str:
+        """Return a stable, human-readable Bluetooth name."""
+
+        if self.config.name:
+            return self.config.name
+        status = self.status()
+        suffix = ""
+        address = status.address.replace(":", "")
+        if len(address) >= 4:
+            suffix = address[-4:].upper()
+        if not suffix:
+            machine_id = Path("/etc/machine-id")
+            try:
+                suffix = machine_id.read_text(encoding="utf-8").strip()[:4]
+            except OSError:
+                suffix = "0000"
+        prefix = re.sub(r"[^A-Za-z0-9_-]+", "-", self.config.name_prefix).strip("-") or "Platypus"
+        suffix = re.sub(r"[^A-Za-z0-9]+", "", suffix) or "0000"
+        return f"{prefix}-{suffix}"
+
+    def configure_adapter(self) -> str:
+        """Bring up the adapter, set its name and discovery mode."""
+
+        if not self.config.enabled:
+            raise BluetoothError("Bluetooth is disabled in config")
+        name = self.device_name()
+        self._checked(["hciconfig", self.config.adapter, "up"])
+        self._checked(["hciconfig", self.config.adapter, "name", name])
+        if self.config.discoverable and self.config.pairable:
+            scan = "piscan"
+        elif self.config.discoverable:
+            scan = "iscan"
+        elif self.config.pairable:
+            scan = "pscan"
+        else:
+            scan = "noscan"
+        self._checked(["hciconfig", self.config.adapter, scan])
+        return name
+
+    # -- PAN ------------------------------------------------------------
+    def start_network(self) -> BluetoothStatus:
+        """Create the bridge, register a NAP server and start DHCP/DNS."""
+
+        name = self.configure_adapter()
+        bridge = self.config.bridge
+        link = self._run(["ip", "-o", "link", "show", bridge])
+        if getattr(link, "returncode", 1) != 0:
+            self._checked(["ip", "link", "add", "name", bridge, "type", "bridge"])
+        self._run(["ip", "addr", "flush", "dev", bridge])
+        self._checked(["ip", "addr", "add", self.config.address, "dev", bridge])
+        self._checked(["ip", "link", "set", bridge, "up"])
+
+        if not self.pan_registered():
+            self._checked(["bt-network", "--daemon", "--server", "nap", bridge])
+            for _ in range(10):
+                if self.pan_registered():
+                    break
+                self.sleep_fn(0.1)
+
+        self.config.state_dir.mkdir(parents=True, exist_ok=True)
+        conf = self.config.state_dir / "dnsmasq.conf"
+        conf.write_text(self._dnsmasq_config(), encoding="utf-8")
+        if not self.dhcp_running():
+            dnsmasq = shutil.which("dnsmasq") or "/usr/sbin/dnsmasq"
+            self._checked([dnsmasq, f"--conf-file={conf}"])
+
+        status = self.status()
+        status.name = status.name or name
+        return status
+
+    def stop_network(self) -> None:
+        """Unregister the PAN server, stop DHCP and remove the bridge."""
+
+        adapter_path = f"/org/bluez/{self.config.adapter}"
+        self._run(
+            [
+                "busctl",
+                "--system",
+                "call",
+                "org.bluez",
+                adapter_path,
+                "org.bluez.NetworkServer1",
+                "Unregister",
+                "s",
+                "nap",
+            ]
+        )
+        pid = self.dhcp_pid()
+        if pid is not None:
+            if Path(f"/proc/{pid}").exists():
+                self._run(["kill", str(pid)])
+            (self.config.state_dir / "dnsmasq.pid").unlink(missing_ok=True)
+        self._run(["ip", "link", "set", self.config.bridge, "down"])
+        self._run(["ip", "link", "delete", self.config.bridge])
+
+    # -- helpers --------------------------------------------------------
+    def _dnsmasq_config(self) -> str:
+        cfg = self.config
+        host = cfg.host
+        return "\n".join(
+            [
+                f"interface={cfg.bridge}",
+                "bind-interfaces",
+                "no-resolv",
+                f"listen-address={host}",
+                f"dhcp-range={cfg.dhcp_start},{cfg.dhcp_end},{cfg.dhcp_netmask},{cfg.dhcp_lease}",
+                "dhcp-authoritative",
+                f"dhcp-leasefile={cfg.state_dir / 'dnsmasq.leases'}",
+                f"pid-file={cfg.state_dir / 'dnsmasq.pid'}",
+                f"address=/platypus/{host}",
+                f"address=/platypus.local/{host}",
+                "",
+            ]
+        )

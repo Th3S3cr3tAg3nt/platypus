@@ -8,6 +8,7 @@ from .ducky import (
     char_report,
     key_code,
     parse_script,
+    validate_script,
 )
 from .errors import (
     DuckySyntaxError,
@@ -47,4 +48,5 @@ __all__ = [
     "parse_ip_addr_output",
     "parse_script",
     "safe_name",
+    "validate_script",
 ]

@@ -4,7 +4,7 @@
 
 Platypus brings Bash Bunny-style capabilities to the Raspberry Pi Zero family. It uses USB gadget mode to present multiple device functions (HID, Ethernet, mass storage, serial, etc.), supports DuckyScript and Python/Bash payloads, remembers modes across reboots, and exposes a web management interface over Bluetooth.
 
-> **Status**: Phase 3 complete – payload runtime (DuckyScript, Python/Bash, loot helpers) implemented and verified on Pi Zero W v1.1 (kernel 6.18)  
+> **Status**: Phase 4 complete – Bluetooth PAN + authenticated management web UI, built on the Phase 1–3 USB/mode/payload runtime, verified on Pi Zero W v1.1 (kernel 6.18)  
 > **Hardware**: Raspberry Pi Zero / Zero W / Zero 2 W  
 > **Base OS**: 32-bit Raspberry Pi OS Lite (required for Pi Zero W v1.1)
 
@@ -46,6 +46,16 @@ platypus payload run payloads/python/hello.py
 
 See [Mode System](docs/mode-system.md) for the YAML schema and [Payload Runtime](docs/payload-runtime.md) for DuckyScript, runners, environment variables and loot paths.
 
+Phase 4 adds a Bluetooth PAN and an authenticated management UI on `http://10.42.0.1:8080/`:
+
+```bash
+platypus bluetooth status
+sudo systemctl start platypus-bluetooth.service
+# Pair with Platypus-XXXX from the phone/laptop and join its Bluetooth network
+```
+
+The UI shows device status, switches the active mode, edits modes/payloads, runs payloads, and downloads loot. Change the default PIN in `config/config.yaml` before deployment. See [Bluetooth Management](docs/bluetooth-management.md).
+
 ## Documentation
 
 - [Project Plan](docs/project-plan.md)
@@ -53,6 +63,7 @@ See [Mode System](docs/mode-system.md) for the YAML schema and [Payload Runtime]
 - [USB Gadget Engine](docs/usb-gadget-engine.md)
 - [Mode System](docs/mode-system.md)
 - [Payload Runtime](docs/payload-runtime.md)
+- [Bluetooth Management](docs/bluetooth-management.md)
 
 ## Project Layout
 

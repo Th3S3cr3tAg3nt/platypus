@@ -1,0 +1,117 @@
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from platypus.bluetooth import BluetoothError, BluetoothManager
+from platypus.config import load_config
+
+HCI_OUTPUT = (
+    "hci0:\n"
+    "\tBD Address: B8:27:EB:31:AB:28\n"
+    "\tUP RUNNING PSCAN ISCAN\n"
+    "\tName: 'Platypus-AB28'\n"
+)
+
+
+class FakeRunner:
+    def __init__(self, *, link_exists: bool = True, fail_up: bool = False) -> None:
+        self.commands = []
+        self.processes = []
+        self.link_exists = link_exists
+        self.fail_up = fail_up
+
+    def __call__(self, argv):
+        argv = list(argv)
+        self.commands.append(argv)
+        if argv[:3] == ["hciconfig", "-a", "hci0"]:
+            return subprocess.CompletedProcess(argv, 0, HCI_OUTPUT, "")
+        if argv[:3] == ["hciconfig", "hci0", "up"]:
+            if self.fail_up:
+                return subprocess.CompletedProcess(argv, 5, "", "rfkill blocked")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[:2] == ["ip", "-o"] and "link" in argv and "show" in argv:
+            code = 0 if self.link_exists else 1
+            output = "3: br0: <UP> state UP" if self.link_exists else ""
+            return subprocess.CompletedProcess(argv, code, output, "")
+        if argv[:3] == ["ip", "-o", "-4"]:
+            return subprocess.CompletedProcess(argv, 0, "3: br0 inet 10.42.0.1/24", "")
+        if "bt-network" in argv:
+            self.processes.append("bt-network --daemon --server nap br0")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+def make_manager(tmp_path: Path, **kwargs):
+    config = load_config(tmp_path).bluetooth
+    runner = FakeRunner(**kwargs)
+    manager = BluetoothManager(
+        config,
+        runner=runner,
+        process_scan=lambda: list(runner.processes),
+        sleep_fn=lambda _seconds: None,
+    )
+    return manager, runner
+
+
+def test_status_parses_adapter_and_bridge_state(tmp_path: Path):
+    manager, _runner = make_manager(tmp_path)
+
+    status = manager.status()
+
+    assert status.up is True
+    assert status.discoverable is True
+    assert status.pairable is True
+    assert status.address == "B8:27:EB:31:AB:28"
+    assert status.name == "Platypus-AB28"
+    assert status.bridge_address == "10.42.0.1/24"
+    assert "PAN server" in status.render()
+
+
+def test_device_name_uses_adapter_suffix(tmp_path: Path):
+    manager, _runner = make_manager(tmp_path)
+
+    assert manager.device_name() == "Platypus-AB28"
+
+
+def test_configure_adapter_sets_name_and_piscan(tmp_path: Path):
+    manager, runner = make_manager(tmp_path)
+
+    assert manager.configure_adapter() == "Platypus-AB28"
+    assert ["hciconfig", "hci0", "up"] in runner.commands
+    assert ["hciconfig", "hci0", "name", "Platypus-AB28"] in runner.commands
+    assert ["hciconfig", "hci0", "piscan"] in runner.commands
+
+
+def test_start_network_creates_bridge_and_writes_dnsmasq_config(tmp_path: Path):
+    manager, runner = make_manager(tmp_path, link_exists=False)
+
+    manager.start_network()
+
+    assert ["ip", "link", "add", "name", "br0", "type", "bridge"] in runner.commands
+    assert ["ip", "addr", "add", "10.42.0.1/24", "dev", "br0"] in runner.commands
+    assert ["ip", "link", "set", "br0", "up"] in runner.commands
+    assert ["bt-network", "--daemon", "--server", "nap", "br0"] in runner.commands
+    assert manager.pan_registered() is True
+
+    conf = (tmp_path / "state" / "bluetooth" / "dnsmasq.conf").read_text(encoding="utf-8")
+    assert "interface=br0" in conf
+    assert "dhcp-range=10.42.0.2,10.42.0.50" in conf
+    assert "listen-address=10.42.0.1" in conf
+
+
+def test_stop_network_unregisters_and_deletes_bridge(tmp_path: Path):
+    manager, runner = make_manager(tmp_path)
+
+    manager.stop_network()
+
+    assert ["busctl", "--system", "call", "org.bluez", "/org/bluez/hci0",
+            "org.bluez.NetworkServer1", "Unregister", "s", "nap"] in runner.commands
+    assert ["ip", "link", "delete", "br0"] in runner.commands
+
+
+def test_command_failure_raises_bluetooth_error(tmp_path: Path):
+    manager, _runner = make_manager(tmp_path, fail_up=True)
+
+    with pytest.raises(BluetoothError, match="rfkill blocked"):
+        manager.configure_adapter()

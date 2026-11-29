@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Status{% endblock %}
+{% block content %}
+<h2>Platypus status</h2>
+<div class="cards">
+  <section class="card">
+    <h3>Active mode</h3>
+    <p>{{ active_mode or '(not set)' }}</p>
+    <p class="muted small">Mode changes take effect at the next boot unless you reapply the gadget from the CLI.</p>
+    <div class="actions"><a href="{{ url_for('modes_page') }}"><button>Manage modes</button></a></div>
+  </section>
+  <section class="card">
+    <h3>USB gadget</h3>
+    <pre>{{ gadget | join('\n') }}</pre>
+  </section>
+  <section class="card">
+    <h3>Bluetooth / PAN</h3>
+    <pre>{{ bluetooth | join('\n') }}</pre>
+  </section>
+</div>
+<div class="panel" style="margin-top:16px">
+  <h3>Management URL</h3>
+  <p><code>{{ web_url }}</code></p>
+  <p class="muted small">This server binds to the Bluetooth bridge by default. Do not expose it on an untrusted network.</p>
+</div>
+{% endblock %}

@@ -1,0 +1,118 @@
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+pytest.importorskip("jinja2")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from platypus.config import load_config  # noqa: E402
+from platypus.payloads import PayloadResult  # noqa: E402
+from platypus.web.app import create_app  # noqa: E402
+
+AUTH = ("platypus", "123456")
+VALID_MODE = "name: demo\nusb:\n  functions: [hid]\npayload: []\n"
+
+
+@pytest.fixture
+def client(tmp_path: Path):
+    (tmp_path / "modes").mkdir()
+    (tmp_path / "payloads" / "ducky").mkdir(parents=True)
+    (tmp_path / "state" / "loot").mkdir(parents=True)
+    app = create_app(load_config(tmp_path))
+    return TestClient(app), tmp_path
+
+
+def test_web_requires_basic_auth(client):
+    web, root = client
+
+    assert web.get("/").status_code == 401
+    assert web.get("/", auth=("platypus", "wrong")).status_code == 401
+    assert web.get("/api/status", auth=AUTH).status_code == 200
+
+
+def test_pages_render(client):
+    web, root = client
+
+    for path in ("/", "/modes", "/payloads", "/loot", "/logs"):
+        response = web.get(path, auth=AUTH)
+        assert response.status_code == 200, path
+        assert "Platypus" in response.text
+
+
+def test_mode_upload_validate_activate_and_delete(client):
+    web, root = client
+
+    response = web.post("/api/modes", json={"name": "demo.yaml", "content": VALID_MODE}, auth=AUTH)
+    assert response.status_code == 200
+    assert (root / "modes" / "demo.yaml").is_file()
+
+    assert web.post("/api/modes/demo.yaml/activate", auth=AUTH).json()["active"] == "demo"
+    assert (root / "modes" / "active").read_text().strip() == "demo"
+
+    assert web.get("/modes/edit?path=demo.yaml", auth=AUTH).status_code == 200
+    bad = web.put("/api/modes/demo.yaml", json={"content": "name: broken\n"}, auth=AUTH)
+    assert bad.status_code == 400
+
+    assert web.post("/api/modes/demo.yaml/delete", auth=AUTH).status_code == 200
+    assert not (root / "modes" / "demo.yaml").exists()
+
+
+def test_path_traversal_is_rejected(client):
+    web, root = client
+
+    response = web.post(
+        "/api/modes",
+        json={"name": "../escape.yaml", "content": VALID_MODE},
+        auth=AUTH,
+    )
+    assert response.status_code == 400
+    assert not (root / "escape.yaml").exists()
+
+
+def test_payload_upload_validation_and_run(client, monkeypatch):
+    web, root = client
+
+    good = web.post(
+        "/api/payloads",
+        json={"name": "ducky/safe.txt", "content": "LED green\nLOOT note hi\n"},
+        auth=AUTH,
+    )
+    assert good.status_code == 200
+
+    bad = web.put(
+        "/api/payloads/ducky/safe.txt",
+        json={"content": "NOT_A_COMMAND foo\n"},
+        auth=AUTH,
+    )
+    assert bad.status_code == 400
+
+    class FakeRunner:
+        def __init__(self, context):
+            self.context = context
+
+        def run_one(self, payload):
+            assert payload["type"] == "ducky"
+            return PayloadResult("ducky", payload["file"], True, actions=["LED set to green"])
+
+    monkeypatch.setattr("platypus.web.app.PayloadRunner", FakeRunner)
+
+    result = web.post("/api/payloads/ducky/safe.txt/run", auth=AUTH)
+    assert result.status_code == 200
+    assert result.json()["ok"] is True
+    assert result.json()["actions"] == ["LED set to green"]
+
+
+def test_loot_download_and_delete(client):
+    web, root = client
+    target = root / "state" / "loot" / "note.txt"
+    target.write_text("hello loot", encoding="utf-8")
+
+    response = web.get("/api/loot/note.txt/download", auth=AUTH)
+    assert response.status_code == 200
+    assert response.text == "hello loot"
+
+    assert web.post("/api/loot/note.txt/delete", auth=AUTH).status_code == 200
+    assert not target.exists()

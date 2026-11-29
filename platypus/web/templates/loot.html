@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Loot{% endblock %}
+{% block content %}
+<h2>Loot</h2>
+<div class="panel">
+  <table>
+    <thead><tr><th>File</th><th>Size</th><th>Modified</th><th>Actions</th></tr></thead>
+    <tbody>
+      {% for file in files %}
+      <tr>
+        <td><code>{{ file.path }}</code></td>
+        <td>{{ file.size }} B</td>
+        <td class="muted small">{{ file.mtime }}</td>
+        <td class="actions">
+          <a href="{{ url_for('loot_download', path=file.path) }}"><button>Download</button></a>
+          <button class="danger" onclick="deleteFile('loot', {{ file.path|tojson }})">Delete</button>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4" class="muted">No loot captured yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <span id="result"></span>
+</div>
+{% endblock %}

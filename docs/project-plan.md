@@ -120,10 +120,13 @@ platypus/
 - `platypus payload validate` / `payload run` CLI commands
 
 ### Phase 4 – Bluetooth Management Plane
-- Bluetooth PAN (BNEP) or equivalent
-- FastAPI/Flask web UI bound to the Bluetooth interface
-- Mode switching, file editing, status, loot download
-- Simple authentication
+> Status: complete and hardware-validated. `platypus/bluetooth` configures the adapter and a `br0` NAP (BlueZ `bt-network` + `dnsmasq`), and `platypus/web` provides an authenticated FastAPI UI bound to the bridge address. See [bluetooth-management.md](bluetooth-management.md).
+
+- Bluetooth PAN (BNEP) via `bt-network --server nap` on `br0` (10.42.0.1/24)
+- FastAPI + Jinja2 web UI bound to the Bluetooth bridge, launched by `platypus-bluetooth.service`
+- Mode switching for next boot, in-browser mode/payload editor, status and loot download
+- HTTP Basic authentication with configurable user/PIN and path-traversal protections
+- CLI: `platypus bluetooth status|configure|network|start|stop|web`
 
 ### Phase 5 – Polish & Ecosystem
 - systemd units

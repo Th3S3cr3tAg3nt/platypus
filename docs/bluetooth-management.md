@@ -1,0 +1,141 @@
+# Bluetooth Management Plane (Phase 4)
+
+Phase 4 adds an out-of-band management channel: a Bluetooth Personal Area
+Network (PAN) plus an authenticated web UI. It lets an operator inspect the
+device, switch modes, edit modes/payloads, run scripts, and download loot
+without a serial cable or USB network gadget.
+
+## Components
+
+| Component | Role |
+|---|---|
+| BlueZ (`hciconfig`, `bt-network`) | Adapter configuration and NAP service |
+| Linux bridge (`br0`) | Private network for Bluetooth clients |
+| `dnsmasq` | DHCP and local DNS on the PAN only |
+| FastAPI + Jinja2 | Management UI and JSON API |
+| Uvicorn | Lightweight ASGI server bound to the bridge IP |
+
+The bridge defaults to `10.42.0.1/24` and hands out `10.42.0.2`–`10.42.0.50`.
+No default route or NAT is installed: the PAN exists only to reach the
+management UI on the Pi.
+
+## CLI
+
+```bash
+platypus bluetooth status                 # adapter, PAN, bridge and web URL
+platypus bluetooth configure              # set name and discovery mode only
+sudo platypus bluetooth network start     # bridge + NAP + dnsmasq
+sudo platypus bluetooth network stop      # tear the PAN down
+sudo platypus bluetooth start             # PAN + web UI in the foreground
+sudo platypus bluetooth start --no-web    # PAN only
+sudo platypus bluetooth web --host 127.0.0.1 --port 8081  # web only
+sudo platypus bluetooth stop              # stop the PAN
+```
+
+`bluetooth start` is what `platypus-bluetooth.service` runs. The bind host
+defaults to the bridge address and can be overridden with `--host`.
+
+## Web UI
+
+Open `http://10.42.0.1:8080/` from a paired Bluetooth PAN client. Basic auth
+uses user `platypus` and the PIN from `config/config.yaml` (default `123456` —
+change it before deployment).
+
+| Page | Capabilities |
+|---|---|
+| Status | Active mode, USB gadget status, Bluetooth/PAN status |
+| Modes | List parsed modes, upload, edit, activate for next boot, delete |
+| Payloads | List, upload, edit, validate, run, delete |
+| Loot | List, download, delete files captured by payloads |
+| Logs | Last 200 lines of `state/platypus.log` |
+
+JSON endpoints are available under `/api/status`, `/api/modes`,
+`/api/payloads`, and `/api/loot`. All write operations use explicit PUT/POST
+requests and are protected by the same basic auth.
+
+Mode activation changes `modes/active` for the next boot. It does **not**
+automatically reboot or tear down the current USB gadget. Running a DuckyScript
+from the UI really types into the attached USB host; validate first and use
+harmless extension-only scripts for testing.
+
+## Configuration
+
+Settings are merged from embedded defaults, `config/defaults.yaml`, and an
+optional `config/config.yaml`:
+
+```yaml
+device:
+  name_prefix: Platypus
+bluetooth:
+  adapter: hci0
+  discoverable: true
+  pairable: true
+  bridge: br0
+  address: 10.42.0.1/24
+  dhcp_start: 10.42.0.2
+  dhcp_end: 10.42.0.50
+  pin: "change-me"
+  web_port: 8080
+web:
+  enabled: true
+  host: auto
+  port: 8080
+  auth_enabled: true
+  user: platypus
+  pin: "change-me"
+```
+
+The Bluetooth name is `Platypus-XXXX`, where `XXXX` comes from the adapter's
+BD address (or `/etc/machine-id` if the adapter is unavailable). Set
+`bluetooth.name` to override it.
+
+## Service
+
+`install.sh` installs and enables `platypus-bluetooth.service`:
+
+```ini
+[Unit]
+Wants=bluetooth.service
+After=bluetooth.service platypus-mode.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/platypus bluetooth start
+ExecStop=/usr/local/bin/platypus bluetooth stop
+Restart=on-failure
+```
+
+The service can run in parallel with the USB mode orchestrator. Bluetooth PAN
+clients receive an address on `br0`; the USB gadget still presents whatever
+functions the active mode selected.
+
+## Security Notes
+
+- The web server binds to the Bluetooth bridge by default, not `0.0.0.0`.
+- Basic auth uses `hmac.compare_digest`; change the default PIN.
+- File operations are confined to `modes/`, `payloads/` and `state/loot/`;
+  absolute paths and `..` traversal are rejected.
+- Mode saves must contain a YAML mapping with a `usb` section; DuckyScript
+  saves are validated before being written.
+- No auto-reboot endpoint is exposed. Mode switching is explicit and visible.
+- `platypus bluetooth network stop` unregisters the NAP, kills `dnsmasq` via
+  its pid file and removes the bridge.
+
+## Troubleshooting
+
+- **`hciconfig hci0` shows DOWN** — check `rfkill`/`bluetooth.service`; the
+  manager brings the adapter up on `configure`/`start`.
+- **`bt-network: command not found`** — install `bluez-tools`.
+- **`ip: command not found`** — install `iproute2`.
+- **Bridge address already in use** — another network is using `10.42.0.1/24`;
+  change `bluetooth.address` and DHCP range.
+- **Port 8080 busy** — set `web.port`/`bluetooth.web_port` or use `--port`.
+- **Web UI not reachable from phone** — confirm the phone joined the
+  `Platypus-XXXX` PAN and received a `10.42.0.x` address.
+
+## Testing
+
+Unit tests cover config merging, adapter/PAN command sequences, status parsing,
+Basic auth, mode and payload editing, path-traversal rejection, loot download,
+payload execution and CLI dispatch. Hardware validation on the Pi Zero W is
+recorded in the project plan and README.

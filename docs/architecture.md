@@ -2,7 +2,7 @@
 
 A Bash Bunny–style multi-vector USB attack and automation platform built on the Raspberry Pi Zero (preferably Zero W / Zero 2 W).
 
-**Status**: Phases 0–3 complete and verified on Pi Zero W v1.1 (kernel 6.18); Phases 4–5 remain design-only. See [usb-gadget-engine.md](usb-gadget-engine.md), [mode-system.md](mode-system.md), and [payload-runtime.md](payload-runtime.md) for the implemented layers.
+**Status**: Phases 0–4 complete and verified on Pi Zero W v1.1 (kernel 6.18); Phase 5 remains design-only. See [usb-gadget-engine.md](usb-gadget-engine.md), [mode-system.md](mode-system.md), [payload-runtime.md](payload-runtime.md), and [bluetooth-management.md](bluetooth-management.md) for the implemented layers.
 
 ---
 
@@ -171,21 +171,22 @@ Modes are intentionally plain text / YAML so they can be edited by hand on any m
 
 ## 7. Bluetooth Management Plane
 
-On boot (or on demand) the device:
+Implemented in `platypus/bluetooth` and `platypus/web`. On boot (or on demand) the device:
 
-1. Makes Bluetooth discoverable / pairable with a fixed or configurable name (e.g. `Platypus-XXXX`).
-2. Creates a BNEP Personal Area Network (or equivalent) so the operator’s phone/laptop receives an IP on a private network.
-3. Runs a lightweight Python web server (FastAPI or Flask + uvicorn) bound **only** to the Bluetooth interface.
+1. Brings up `hci0`, sets the stable name `Platypus-XXXX`, and enables page/inquiry scan.
+2. Creates bridge `br0` (10.42.0.1/24), registers a BlueZ NAP server via `bt-network`, and starts `dnsmasq` for DHCP/DNS on that bridge only.
+3. Runs the FastAPI UI with Uvicorn bound to the bridge address, not `0.0.0.0`.
 
 ### Web UI Capabilities (Minimum Viable)
 
-- View and change the active mode
-- Upload / edit / delete modes and payloads (in-browser text editor for DuckyScript and configs)
-- View status, logs, and loot
-- Trigger reboot into a chosen mode
-- Basic authentication (PIN or password stored in a config file)
+- View status: active mode, USB gadget, Bluetooth/PAN state.
+- Change the active mode for the next boot (no automatic reboot or gadget teardown).
+- Upload, edit and delete modes and payloads; DuckyScript and YAML are validated before save.
+- Run payloads with visible output/action reporting.
+- Browse, download and delete loot; tail `state/platypus.log`.
+- HTTP Basic authentication with configurable user/PIN and path allowlists.
 
-**Fallback**: Classic Bluetooth serial (RFCOMM) for a simple CLI if a full web UI is not required, but the primary design target is the web interface over Bluetooth.
+**Fallback**: the CLI remains available over serial/SSH; `platypus bluetooth web --host 127.0.0.1` can run the UI locally for validation.
 
 ---
 
@@ -195,7 +196,7 @@ On boot (or on demand) the device:
 |---------------------------|-----------------------------------------------------|-------|
 | `platypus-early.service`   | Load modules, mount payload partition if needed     | Very early |
 | `platypus-mode.service`    | Read active mode, configure gadgets, start payloads | Critical path |
-| `platypus-bluetooth.service` | Bring up Bluetooth PAN + web UI                   | Can run in parallel |
+| `platypus-bluetooth.service` | Bring up Bluetooth PAN + web UI (`platypus bluetooth start`) | Implemented; runs in parallel |
 | `platypus-watchdog` (opt.) | Monitor for mode-switch requests or failed payloads | Optional |
 
 Most conventional network services remain disabled until a mode explicitly enables them.
@@ -206,7 +207,7 @@ Most conventional network services remain disabled until a mode explicitly enabl
 
 - Root filesystem can be made mostly read-only; only `/opt/platypus/state` and a small config area are writable.
 - Clear privilege boundaries for payloads.
-- Bluetooth interface is firewalled; only the web UI port is exposed.
+- Bluetooth PAN is isolated: `dnsmasq` binds only to `br0`, the web UI binds only to the bridge IP, and no NAT/default route is installed.
 - Easy “arming” mode that presents as ordinary mass storage containing documentation and the mode editor.
 - All mode and payload files remain plain text so they can be edited by mounting the SD card or via the web UI.
 

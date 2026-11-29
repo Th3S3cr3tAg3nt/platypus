@@ -19,7 +19,7 @@ The reboot is required before the USB device controller appears.
 
 ## Hardware prerequisites
 
-This works on a **Raspberry Pi Zero W v1.1** running 32-bit Raspberry Pi OS Lite. That board is ARMv6, so use a 32-bit image; 64-bit images are not supported by the hardware. The Phase 1 core dependencies are just Python 3 and PyYAML, so the install stays small and avoids extension modules that are painful to build on ARMv6. The web UI stack is optional and deferred to Phase 4.
+This works on a **Raspberry Pi Zero W v1.1** running 32-bit Raspberry Pi OS Lite. That board is ARMv6, so use a 32-bit image; 64-bit images are not supported by the hardware. The Phase 1 core dependencies are just Python 3 and PyYAML, so the core install stays small and avoids extension modules that are painful to build on ARMv6. Phase 4 adds the optional FastAPI/Uvicorn web stack for the Bluetooth management UI.
 
 On the Raspberry Pi:
 

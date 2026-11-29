@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Logs{% endblock %}
+{% block content %}
+<h2>Logs</h2>
+<div class="panel">
+  <p class="muted small">Showing the last 200 lines of <code>{{ log_path }}</code></p>
+  <pre>{{ lines | join('\n') if lines else '(no log entries)' }}</pre>
+</div>
+{% endblock %}

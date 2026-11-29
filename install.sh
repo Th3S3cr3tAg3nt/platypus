@@ -58,6 +58,7 @@ install_system_packages() {
         bluetooth \
         libbluetooth-dev \
         dnsmasq \
+        iproute2 \
         iptables \
         curl \
         ca-certificates
@@ -89,8 +90,9 @@ install_python_package() {
     source "${INSTALL_ROOT}/venv/bin/activate"
 
     pip install --upgrade pip setuptools wheel
-    # Core only: the web stack is optional and arrives with Phase 4.
     pip install -r requirements.txt
+    # Phase 4 management UI. Plain uvicorn avoids ARMv6 extension builds.
+    pip install -r requirements-web.txt
 
     # Editable install so development is easy
     pip install -e .
@@ -241,8 +243,30 @@ StandardError=journal
 WantedBy=multi-user.target
 EOF
 
+    log "Installing the Bluetooth management plane systemd unit..."
+    cat > /etc/systemd/system/platypus-bluetooth.service << EOF
+[Unit]
+Description=Platypus Bluetooth Management Plane
+Wants=bluetooth.service
+After=bluetooth.service platypus-mode.service
+
+[Service]
+Type=simple
+WorkingDirectory=${INSTALL_ROOT}
+ExecStart=/usr/local/bin/platypus bluetooth start --root ${INSTALL_ROOT}
+ExecStop=/usr/local/bin/platypus bluetooth stop --root ${INSTALL_ROOT}
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
     systemctl daemon-reload
     systemctl enable platypus-mode.service
+    systemctl enable platypus-bluetooth.service
 }
 
 process_deps() {
@@ -256,7 +280,7 @@ process_deps() {
 
 print_final_message() {
     echo
-    log "Platypus installation complete (Phase 3 payload runtime)."
+    log "Platypus installation complete (Phase 4 management plane)."
     echo
     echo "Next steps:"
     echo "  1. Reboot so the mode service and dtoverlay=dwc2 take effect"
@@ -264,7 +288,8 @@ print_final_message() {
     echo "  3. platypus mode list"
     echo "  4. platypus payload validate payloads/ducky/example.txt"
     echo "  5. sudo platypus boot --no-payloads"
-    echo "  6. sudo platypus boot"
+    echo "  6. platypus bluetooth status"
+    echo "  7. sudo systemctl start platypus-bluetooth.service"
     echo
     echo "Documentation: ${INSTALL_ROOT}/docs/"
     echo

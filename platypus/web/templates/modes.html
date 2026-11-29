@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Modes{% endblock %}
+{% block content %}
+<h2>Modes</h2>
+<div class="panel">
+  <div class="toolbar">
+    <input type="file" id="upload-mode" accept=".yaml,.yml,.conf,text/plain">
+    <button class="primary" onclick="uploadFile('mode')">Upload mode</button>
+    <span id="result"></span>
+  </div>
+  <table>
+    <thead><tr><th>Mode</th><th>USB</th><th>Payloads</th><th>File</th><th>Actions</th></tr></thead>
+    <tbody>
+      {% for mode in modes %}
+      <tr>
+        <td><strong>{{ mode.name }}</strong>{% if mode.description %}<br><span class="muted small">{{ mode.description }}</span>{% endif %}</td>
+        <td>{{ mode.usb }}</td>
+        <td>{{ mode.payloads }}</td>
+        <td><code>{{ mode.file }}</code></td>
+        <td class="actions">
+          <a href="/modes/edit?path={{ mode.file|urlencode }}"><button>Edit</button></a>
+          {% if active_mode != mode.name %}<button onclick="activateMode({{ mode.file|tojson }})">Activate</button>{% else %}<span class="muted small">active</span>{% endif %}
+          <button class="danger" onclick="deleteFile('mode', {{ mode.file|tojson }})">Delete</button>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="muted">No valid modes found.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if files | length > modes | length %}
+  <p class="muted small">Unparsed mode files: {{ files | map(attribute='path') | reject('in', modes | map(attribute='file') | list) | join(', ') }}</p>
+  {% endif %}
+</div>
+{% endblock %}
