@@ -145,5 +145,32 @@ functions the active mode selected.
 
 Unit tests cover config merging, adapter/PAN command sequences, status parsing,
 Basic auth, mode and payload editing, path-traversal rejection, loot download,
-payload execution and CLI dispatch. Hardware validation on the Pi Zero W is
-recorded in the project plan and README.
+payload execution and CLI dispatch (107 tests total after Phase 4).
+
+Hardware validation on the Pi Zero W v1.1 (32-bit OS Lite, kernel 6.18) confirmed:
+
+```text
+platypus bluetooth status
+    -> hci0 B8:27:EB:31:AB:28, name Platypus-AB28, Web UI http://10.42.0.1:8080/
+sudo platypus bluetooth configure
+    -> soft rfkill block cleared; name and page/inquiry scan applied
+sudo platypus bluetooth network start
+    -> br0 10.42.0.1/24 up, NAP registered, dnsmasq DHCP running
+sudo platypus bluetooth network stop
+    -> NAP/bridge/DHCP removed, no bt-network process left behind
+sudo systemctl start platypus-bluetooth.service
+    -> service active; uvicorn listening on http://10.42.0.1:8080
+curl -u platypus:123456 http://10.42.0.1:8080/api/status  -> 200
+curl http://10.42.0.1:8080/                              -> 401
+/, /modes, /payloads, /loot, /logs                        -> 200 with auth
+mode upload/activate/delete, safe LED/LOOT DuckyScript run,
+loot download, `../` traversal -> 400                    -> all as designed
+sudo systemctl stop platypus-bluetooth.service
+    -> inactive (not failed), PAN fully torn down
+```
+
+Two Pi-specific findings were fixed during validation: the adapter boots
+soft-blocked by rfkill, and the system dnsmasq already owns port 53. The
+manager now clears software-only rfkill blocks and runs its PAN dnsmasq in
+DHCP-only mode by default. No HID `STRING` payloads were executed; all test
+payloads used only `LED` and `LOOT` extensions.

@@ -128,6 +128,12 @@ platypus/
 - HTTP Basic authentication with configurable user/PIN and path-traversal protections
 - CLI: `platypus bluetooth status|configure|network|start|stop|web`
 
+Validation on Pi Zero W v1.1 (kernel 6.18): soft rfkill unblock, adapter naming,
+`br0` NAP start/stop, DHCP-only dnsmasq, web auth/pages/API, mode activation,
+safe payload run, loot download, traversal rejection and a clean
+`platypus-bluetooth.service` start/stop cycle. Details in
+[bluetooth-management.md](bluetooth-management.md).
+
 ### Phase 5 – Polish & Ecosystem
 - systemd units
 - Read-only root considerations

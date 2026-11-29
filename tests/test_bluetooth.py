@@ -52,6 +52,7 @@ def make_manager(tmp_path: Path, **kwargs):
         process_scan=lambda: list(runner.processes),
         sleep_fn=lambda _seconds: None,
         rfkill_root=tmp_path / "rfkill",
+        pan_pid_scan=lambda bridge: [],
     )
     return manager, runner
 
@@ -140,6 +141,7 @@ def test_stop_network_kills_the_nap_daemon(tmp_path: Path):
         config,
         runner=runner,
         process_scan=lambda: [],
+        sleep_fn=lambda _seconds: None,
         pan_pid_scan=lambda bridge: [4242] if bridge == "br0" else [],
         rfkill_root=tmp_path / "rfkill",
     )

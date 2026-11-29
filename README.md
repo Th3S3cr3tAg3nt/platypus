@@ -54,7 +54,7 @@ sudo systemctl start platypus-bluetooth.service
 # Pair with Platypus-XXXX from the phone/laptop and join its Bluetooth network
 ```
 
-The UI shows device status, switches the active mode, edits modes/payloads, runs payloads, and downloads loot. Change the default PIN in `config/config.yaml` before deployment. See [Bluetooth Management](docs/bluetooth-management.md).
+The UI shows device status, switches the active mode, edits modes/payloads, runs payloads, and downloads loot. Change the default PIN in `config/config.yaml` before deployment. Start/stop of `platypus-bluetooth.service`, PAN bring-up/teardown, auth, pages and API were verified on Pi Zero W v1.1 (kernel 6.18). See [Bluetooth Management](docs/bluetooth-management.md).
 
 ## Documentation
 
