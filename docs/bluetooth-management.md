@@ -183,8 +183,8 @@ functions the active mode selected.
   saves are validated before being written.
 - No auto-reboot endpoint is exposed. Mode switching is explicit and visible.
 - `platypus bluetooth network stop` unregisters the NAP, stops `dnsmasq` via
-  its pid file, kills the `bt-network` daemon for that bridge and removes the
-  bridge.
+  its pid file, kills the `bt-network` daemon for that bridge, stops the
+  headless agent and removes the bridge.
 
 ## Troubleshooting
 
@@ -235,9 +235,11 @@ sudo systemctl start platypus-bluetooth.service
 platypus bluetooth status
     -> Auth agent: running; Discoverable/Pairable: yes
 Linux laptop paired with Pi, Trusted: no on the Pi
-    -> bt-agent auto-authorized the NAP service
+    -> managed bt-agent auto-authorized the NAP service
 sudo nmcli connection up PlatypusPAN
     -> connected; bnep0 received a 10.42.0.x lease
+sudo platypus bluetooth trust 18:1D:EA:8A:F1:0F
+    -> Trusted: yes; `untrust` returned it to Trusted: no
 curl -u platypus:123456 http://10.42.0.1:8080/api/status  -> 200
 curl http://10.42.0.1:8080/                              -> 401
 /, /modes, /payloads, /loot, /logs                        -> 200 with auth
