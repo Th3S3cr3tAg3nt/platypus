@@ -21,7 +21,9 @@ from .gadget import (
 )
 from .gadget.errors import GadgetError, InvalidSpec
 from .gadget.functions import FUNCTIONS
-from .gadget.manager import DEFAULT_GADGET_NAME, parse_id
+from .gadget.manager import DEFAULT_GADGET_NAME, DEFAULT_INSTALL_ROOT, parse_id
+from .modes import ModeError, list_modes, read_active_mode
+from .orchestrator import Orchestrator
 
 
 def _arg_id(value: str) -> int:
@@ -53,9 +55,13 @@ def cmd_status(_args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_boot(_args: argparse.Namespace) -> int:
-    """Called by systemd on boot – kept as a stub until Phase 2."""
-    print("Platypus boot orchestrator (stub) – gadget mode wiring arrives in Phase 2.")
+def cmd_boot(args: argparse.Namespace) -> int:
+    """Called by systemd on boot: apply the active mode's gadget."""
+    try:
+        result = Orchestrator(getattr(args, "root", DEFAULT_INSTALL_ROOT)).run()
+    except (ModeError, GadgetError, OSError) as exc:
+        return _handle_error(exc)
+    print(result.render())
     return 0
 
 
@@ -202,6 +208,60 @@ def cmd_gadget_teardown(args: argparse.Namespace) -> int:
         return _handle_error(exc)
 
 
+def _add_root_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--root", default=DEFAULT_INSTALL_ROOT, help="Platypus install root")
+
+
+def cmd_mode_list(args: argparse.Namespace) -> int:
+    root = args.root
+    modes = list_modes(Path(root) / "modes", install_root=root)
+    active = read_active_mode(Path(root) / "modes")
+    print(f"Modes in {root}/modes:")
+    for mode in modes:
+        marker = " *" if mode.name == active else ""
+        functions = ", ".join(request.name for request in mode.usb.functions)
+        print(f"  {mode.name:14} {functions}{marker}")
+    if not modes:
+        print("  (none)")
+    print(f"Active: {active or '(not set)'}")
+    return 0
+
+
+def cmd_mode_active(args: argparse.Namespace) -> int:
+    active = read_active_mode(Path(args.root) / "modes")
+    print(active or "(not set)")
+    return 0
+
+
+def cmd_mode_set(args: argparse.Namespace) -> int:
+    try:
+        path = Orchestrator(args.root).set_active_mode(args.name)
+    except (ModeError, GadgetError, OSError) as exc:
+        return _handle_error(exc)
+    print(f"Active mode set to {args.name!r} ({path}).")
+    return 0
+
+
+def cmd_mode_show(args: argparse.Namespace) -> int:
+    try:
+        mode = Orchestrator(args.root).load_mode(args.name)
+    except (ModeError, GadgetError, OSError) as exc:
+        return _handle_error(exc)
+    print(mode.summary())
+    return 0
+
+
+def cmd_mode_apply(args: argparse.Namespace) -> int:
+    try:
+        result = Orchestrator(args.root).apply_mode(args.name)
+    except (ModeError, GadgetError, OSError) as exc:
+        return _handle_error(exc)
+    print(f"Mode {result.mode!r} applied:")
+    if result.gadget is not None:
+        print(result.gadget.render())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="platypus",
@@ -212,7 +272,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("version", help="Show version")
     sub.add_parser("status", help="Show current status")
-    sub.add_parser("boot", help="Boot-time orchestrator (used by systemd)")
+    boot = sub.add_parser("boot", help="Boot-time orchestrator (used by systemd)")
+    _add_root_argument(boot)
 
     gadget = sub.add_parser("gadget", help="Inspect and manage USB gadgets")
     gadget_sub = gadget.add_subparsers(dest="gadget_command")
@@ -239,6 +300,32 @@ def build_parser() -> argparse.ArgumentParser:
     gadget_teardown.add_argument("--gadget", default=None)
     gadget_teardown.set_defaults(handler=cmd_gadget_teardown)
 
+    mode = sub.add_parser("mode", help="Inspect and select boot modes")
+    mode_sub = mode.add_subparsers(dest="mode_command")
+
+    mode_list = mode_sub.add_parser("list", help="List available modes")
+    _add_root_argument(mode_list)
+    mode_list.set_defaults(handler=cmd_mode_list)
+
+    mode_active = mode_sub.add_parser("active", help="Show the active mode")
+    _add_root_argument(mode_active)
+    mode_active.set_defaults(handler=cmd_mode_active)
+
+    mode_set = mode_sub.add_parser("set", help="Set the active mode")
+    mode_set.add_argument("name", help="mode name")
+    _add_root_argument(mode_set)
+    mode_set.set_defaults(handler=cmd_mode_set)
+
+    mode_show = mode_sub.add_parser("show", help="Show a parsed mode")
+    mode_show.add_argument("name", help="mode name")
+    _add_root_argument(mode_show)
+    mode_show.set_defaults(handler=cmd_mode_show)
+
+    mode_apply = mode_sub.add_parser("apply", help="Apply a mode's gadget")
+    mode_apply.add_argument("name", help="mode name")
+    _add_root_argument(mode_apply)
+    mode_apply.set_defaults(handler=cmd_mode_apply)
+
     return parser
 
 
@@ -252,10 +339,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_status(args)
     if args.command == "boot":
         return cmd_boot(args)
-    if args.command == "gadget":
+    if args.command in {"gadget", "mode"}:
         handler: Any = getattr(args, "handler", None)
         if handler is None:
-            parser.parse_args(["gadget", "--help"])
+            parser.parse_args([args.command, "--help"])
             return 0
         return handler(args)
 

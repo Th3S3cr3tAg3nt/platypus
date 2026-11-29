@@ -2,7 +2,9 @@ name: arming
 description: Safe storage / arming mode – presents as a simple USB mass storage device
 usb:
   functions:
-    - mass_storage
+    - name: mass_storage
+      file: state/arming.img
+      removable: true
   vid: "0x1d6b"
   pid: "0x0104"
   manufacturer: "Platypus"

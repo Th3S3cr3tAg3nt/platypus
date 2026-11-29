@@ -118,11 +118,14 @@ name: arming
 description: Safe storage mode – presents as a USB drive
 usb:
   functions:
-    - mass_storage
+    - name: mass_storage
+      file: state/arming.img
+      removable: true
   vid: "0x1d6b"
   pid: "0x0104"
 payload: []
 led: solid_green
+on_finish: none
 EOF
     fi
 
@@ -216,13 +219,13 @@ enable_modules() {
 }
 
 install_systemd_units() {
-    log "Installing systemd units (stubs for now)..."
-    # Placeholder – real units will be added in later phases
+    log "Installing the mode orchestrator systemd unit..."
     cat > /etc/systemd/system/platypus-mode.service << EOF
 [Unit]
 Description=Platypus Mode Orchestrator
 After=local-fs.target
 Before=bluetooth.service
+RequiresMountsFor=/sys/kernel/config
 
 [Service]
 Type=oneshot
@@ -237,7 +240,7 @@ WantedBy=multi-user.target
 EOF
 
     systemctl daemon-reload
-    # systemctl enable platypus-mode.service   # Enable once the command exists
+    systemctl enable platypus-mode.service
 }
 
 process_deps() {
@@ -251,13 +254,14 @@ process_deps() {
 
 print_final_message() {
     echo
-    log "Platypus installation complete (Phase 1 gadget engine)."
+    log "Platypus installation complete (Phase 2 mode system)."
     echo
     echo "Next steps:"
-    echo "  1. Reboot so dtoverlay=dwc2 takes effect"
-    echo "  2. platypus gadget list"
-    echo "  3. sudo platypus gadget apply hid_only"
-    echo "  4. sudo platypus gadget teardown"
+    echo "  1. Reboot so the mode service and dtoverlay=dwc2 take effect"
+    echo "  2. sudo platypus gadget check"
+    echo "  3. platypus mode list"
+    echo "  4. sudo platypus mode set arming"
+    echo "  5. sudo platypus boot"
     echo
     echo "Documentation: ${INSTALL_ROOT}/docs/"
     echo

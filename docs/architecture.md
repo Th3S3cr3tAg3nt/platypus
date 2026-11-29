@@ -2,7 +2,7 @@
 
 A Bash Bunny–style multi-vector USB attack and automation platform built on the Raspberry Pi Zero (preferably Zero W / Zero 2 W).
 
-**Status**: Phase 1 (USB gadget engine) complete and verified on Pi Zero W v1.1 (kernel 6.18); remaining phases are design-only. See [usb-gadget-engine.md](usb-gadget-engine.md) for the implemented engine.
+**Status**: Phases 0–2 complete and verified on Pi Zero W v1.1 (kernel 6.18); Phases 3–5 remain design-only. See [usb-gadget-engine.md](usb-gadget-engine.md) for the gadget engine and [mode-system.md](mode-system.md) for the implemented mode/orchestrator layer.
 
 ---
 
@@ -115,14 +115,14 @@ led: blink_purple
 ### Mode Lifecycle
 
 1. Current mode is stored in a single file (e.g. `modes/active` containing the mode name or path).
-2. On boot the orchestrator:
+2. On boot the orchestrator (`platypus boot`):
    - Reads `active`.
-   - Loads the corresponding `.conf`.
-   - Tears down any existing gadgets.
-   - Builds the composite gadget via configfs.
-   - Brings up interfaces (usb0, etc.).
-   - Executes the payload list.
-3. Switching modes = write new name to `active` + reboot (or hot-reload where safe).  
+   - Loads and validates the corresponding YAML/`.conf` mode.
+   - Tears down any existing gadget and builds the `platypus` composite gadget via configfs.
+   - Reports the queued payload list (execution arrives in Phase 3).
+   - Applies `on_finish` (`switch_to`, recorded `reboot`/`poweroff`, etc.).
+   - Bringing up interfaces and running payloads are Phase 3 responsibilities.
+3. Switching modes = write new name to `active` + reboot (or `platypus mode apply` for a live gadget rebuild).  
    **Reboot is the reliable path** for clean USB re-enumeration.
 
 Modes are intentionally plain text / YAML so they can be edited by hand on any machine.

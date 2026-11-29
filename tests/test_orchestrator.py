@@ -1,0 +1,106 @@
+from pathlib import Path
+from typing import Optional
+
+import pytest
+
+from platypus.gadget.configfs import MemoryFS
+from platypus.modes import ModeNotFound, read_active_mode, write_active_mode
+from platypus.orchestrator import Orchestrator
+
+REPO_MODES = Path(__file__).resolve().parents[1] / "modes"
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    install_root = tmp_path / "install"
+    (install_root / "modes").mkdir(parents=True)
+    (install_root / "state").mkdir()
+    (install_root / "state" / "arming.img").write_bytes(b"\0" * 16)
+    for relative in ("arming.yaml", "examples/hid_ecm.yaml", "examples/attack.yaml"):
+        source = REPO_MODES / relative
+        target = install_root / "modes" / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    return install_root
+
+
+def make_orchestrator(root: Path, fs: Optional[MemoryFS] = None) -> Orchestrator:
+    return Orchestrator(root, fs=fs or MemoryFS(udcs=["ci-udc"]), udc="ci-udc")
+
+
+def test_set_active_mode_validates_before_writing(root: Path):
+    orchestrator = make_orchestrator(root)
+
+    with pytest.raises(ModeNotFound):
+        orchestrator.set_active_mode("typo")
+    assert read_active_mode(root / "modes") is None
+
+    path = orchestrator.set_active_mode("arming")
+    assert path == root / "modes" / "active"
+    assert orchestrator.get_active_mode_name() == "arming"
+
+
+def test_apply_mode_builds_gadget_without_changing_active_pointer(root: Path):
+    fs = MemoryFS(udcs=["ci-udc"])
+    result = make_orchestrator(root, fs).apply_mode("arming")
+
+    assert result.mode == "arming"
+    assert result.gadget is not None
+    assert result.gadget.active is True
+    assert result.gadget.gadget == "platypus"
+    assert result.gadget.functions == ["mass_storage.usb0"]
+    assert fs.is_symlink("platypus/configs/c.1/mass_storage.usb0")
+    assert read_active_mode(root / "modes") is None
+
+
+def test_run_applies_active_mode_and_reports_queued_payloads(root: Path):
+    write_active_mode(root / "modes", "attack")
+    fs = MemoryFS(udcs=["ci-udc"])
+
+    result = make_orchestrator(root, fs).run()
+
+    assert result.mode == "attack"
+    assert result.gadget is not None
+    assert sorted(result.gadget.functions) == ["ecm.usb0", "hid.usb0"]
+    assert len(result.payloads) == 1
+    assert result.actions == ["switched active mode to arming"]
+    assert read_active_mode(root / "modes") == "arming"
+
+
+def test_run_without_active_mode_fails(root: Path):
+    with pytest.raises(ModeNotFound, match="no active mode"):
+        make_orchestrator(root).run()
+
+
+def test_invalid_switch_to_target_does_not_change_active_mode(root: Path):
+    mode_file = root / "modes" / "bad_switch.yaml"
+    mode_file.write_text(
+        "name: bad_switch\n"
+        "usb:\n"
+        "  functions: [hid]\n"
+        "on_finish: switch_to missing_mode\n",
+        encoding="utf-8",
+    )
+    write_active_mode(root / "modes", "bad_switch")
+
+    result = make_orchestrator(root).run()
+
+    assert result.actions and result.actions[0].startswith("invalid switch_to target")
+    assert read_active_mode(root / "modes") == "bad_switch"
+
+
+def test_on_finish_reboot_is_recorded_but_not_executed(root: Path, tmp_path: Path):
+    mode_file = root / "modes" / "rebooting.yaml"
+    mode_file.write_text(
+        "name: rebooting\n"
+        "usb:\n"
+        "  functions: [hid]\n"
+        "on_finish: reboot\n",
+        encoding="utf-8",
+    )
+    write_active_mode(root / "modes", "rebooting")
+
+    result = make_orchestrator(root).run()
+
+    assert result.actions == ["reboot requested (not executed automatically)"]
+    assert read_active_mode(root / "modes") == "rebooting"

@@ -84,7 +84,9 @@ platypus/
 
 ## 5. Development Phases & Roadmap
 
-### Phase 0 – Skeleton & Install (Current)
+### Phase 0 – Skeleton & Install
+> Status: complete.
+
 - Repository layout
 - Basic `install.sh`
 - Minimal Python package that can be installed editable
@@ -100,10 +102,13 @@ platypus/
 - Test modes that only present one or two functions
 
 ### Phase 2 – Mode System & Orchestrator
+> Status: complete. YAML mode loading and validation, the `modes/active` pointer, `platypus mode` CLI commands, and a boot-time orchestrator are implemented in `platypus/modes` and `platypus/orchestrator.py`. The installer now enables `platypus-mode.service`. Payload execution is intentionally deferred to Phase 3; `platypus boot` parses and reports queued payloads. See [mode-system.md](mode-system.md).
+
 - YAML mode schema
-- `modes/active` mechanism
-- Boot-time orchestrator that configures gadgets and launches payloads
+- `modes/active` mechanism with validated `mode set`
+- Boot-time orchestrator that applies the active mode's gadget
 - Simple “arming” / “storage” / “attack” example modes
+- systemd unit enabled at install time
 
 ### Phase 3 – Payload Runtime
 - Pure-Python DuckyScript interpreter

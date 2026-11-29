@@ -1,0 +1,16 @@
+name: attack
+description: Example attack mode – HID keyboard plus ECM network
+usb:
+  functions:
+    - hid
+    - ecm
+  vid: "0x1d6b"
+  pid: "0x0104"
+  manufacturer: "Platypus"
+  product: "Platypus Attack"
+  max_power: 250
+payload:
+  - type: ducky
+    file: payloads/ducky/example.txt
+led: blink_amber
+on_finish: switch_to arming
