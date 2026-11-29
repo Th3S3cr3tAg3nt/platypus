@@ -77,12 +77,27 @@ def _configure_hid(fs: FsAdapter, function_dir: str, options: Dict[str, Any]) ->
         fs.write_text(f"{function_dir}/subclass", str(options["subclass"]))
 
 
+def _ifname_pattern(value: Any) -> str:
+    """Return an interface-name pattern accepted by modern configfs.
+
+    Kernels 5.12+ require u_ether ``ifname`` to contain exactly one ``%d``
+    so the net core can pick a free interface name.  Accept the older
+    exact-name form (e.g. ``usb0``) for compatibility and convert it.
+    """
+
+    name = str(value).strip()
+    if "%d" in name:
+        return name
+    base = name.rstrip("0123456789")
+    return (base or "usb") + "%d"
+
+
 def _configure_ecm(fs: FsAdapter, function_dir: str, options: Dict[str, Any]) -> None:
-    fs.write_text(f"{function_dir}/ifname", str(options.get("ifname", "usb0")))
+    fs.write_text(f"{function_dir}/ifname", _ifname_pattern(options.get("ifname", "usb%d")))
 
 
 def _configure_rndis(fs: FsAdapter, function_dir: str, options: Dict[str, Any]) -> None:
-    fs.write_text(f"{function_dir}/ifname", str(options.get("ifname", "usb0")))
+    fs.write_text(f"{function_dir}/ifname", _ifname_pattern(options.get("ifname", "usb%d")))
     fs.write_text(f"{function_dir}/qw_sign", str(options.get("qw_sign", "MSFT100")))
     fs.write_text(f"{function_dir}/b_vendor_code", str(options.get("vendor_code", "0xCD")))
 

@@ -85,3 +85,20 @@ def test_create_function_writes_rndis_attributes():
 
     assert fs.read_text("platypus/functions/rndis.usb0/qw_sign") == "MSFT100"
     assert fs.read_text("platypus/functions/rndis.usb0/b_vendor_code") == "0xCD"
+    assert fs.read_text("platypus/functions/rndis.usb0/ifname") == "usb%d"
+
+
+def test_network_ifname_is_a_kernel_compatible_pattern():
+    """Modern kernels reject exact names; ifname must contain '%d'."""
+    fs = MemoryFS()
+    create_function(fs, "platypus", FunctionRequest("ecm"), Path("/opt/platypus"))
+    assert fs.read_text("platypus/functions/ecm.usb0/ifname") == "usb%d"
+
+    fs = MemoryFS()
+    create_function(
+        fs,
+        "platypus",
+        FunctionRequest("ecm", {"ifname": "usb0"}),
+        Path("/opt/platypus"),
+    )
+    assert fs.read_text("platypus/functions/ecm.usb0/ifname") == "usb%d"
