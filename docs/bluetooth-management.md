@@ -92,6 +92,11 @@ The Bluetooth name is `Platypus-XXXX`, where `XXXX` comes from the adapter's
 BD address (or `/etc/machine-id` if the adapter is unavailable). Set
 `bluetooth.name` to override it.
 
+`bluetooth.pin` and `web.pin` are the management web password; the legacy
+`bluetooth.pin` key is only a fallback for `web.pin`. They are **not** a
+Bluetooth pairing PIN. Modern pairing uses Secure Simple Pairing with the
+passkey shown on the client; the headless Pi normally uses Just Works.
+
 ## Service
 
 `install.sh` installs and enables `platypus-bluetooth.service`:
