@@ -2,7 +2,7 @@
 
 A Bash Bunny–style multi-vector USB attack and automation platform built on the Raspberry Pi Zero (preferably Zero W / Zero 2 W).
 
-**Status**: Phases 0–2 complete and verified on Pi Zero W v1.1 (kernel 6.18); Phases 3–5 remain design-only. See [usb-gadget-engine.md](usb-gadget-engine.md) for the gadget engine and [mode-system.md](mode-system.md) for the implemented mode/orchestrator layer.
+**Status**: Phases 0–3 complete and verified on Pi Zero W v1.1 (kernel 6.18); Phases 4–5 remain design-only. See [usb-gadget-engine.md](usb-gadget-engine.md), [mode-system.md](mode-system.md), and [payload-runtime.md](payload-runtime.md) for the implemented layers.
 
 ---
 
@@ -119,9 +119,9 @@ led: blink_purple
    - Reads `active`.
    - Loads and validates the corresponding YAML/`.conf` mode.
    - Tears down any existing gadget and builds the `platypus` composite gadget via configfs.
-   - Reports the queued payload list (execution arrives in Phase 3).
+   - Executes the payload list through the Phase 3 runtime and reports results.
    - Applies `on_finish` (`switch_to`, recorded `reboot`/`poweroff`, etc.).
-   - Bringing up interfaces and running payloads are Phase 3 responsibilities.
+   - Bringing up network interfaces from payload helpers is available via `WAIT_FOR_IP`.
 3. Switching modes = write new name to `active` + reboot (or `platypus mode apply` for a live gadget rebuild).  
    **Reboot is the reliable path** for clean USB re-enumeration.
 
@@ -146,26 +146,26 @@ Modes are intentionally plain text / YAML so they can be edited by hand on any m
 ## 6. Payload Runtime
 
 ### DuckyScript
-- Pure-Python interpreter (or thin wrapper around an existing one).
-- Maps standard commands (`STRING`, `DELAY`, `ENTER`, `GUI r`, etc.) to HID reports written to `/dev/hidg0`.
+- Pure-Python parser and interpreter in `platypus/payloads/ducky.py`.
+- Maps standard commands (`STRING`, `DELAY`, `ENTER`, `GUI r`, etc.) to 8-byte HID reports written lazily to `/dev/hidg0`.
 - Platypus-specific extensions:
   - `WAIT_FOR_IP`
-  - `RUN_PYTHON`
+  - `RUN_PYTHON` / `RUN_BASH`
   - `LED`
   - `SWITCH_MODE`
-  - etc.
+  - `LOOT`
 
 ### Python Payloads
-- Run under a controlled environment.
-- Can import gadget and network helper libraries.
+- Run with `sys.executable` from the install root.
+- `PLATYPUS_*` environment variables and `PayloadContext` expose mode, gadget, network and loot helpers.
 
 ### Bash / Shell Payloads
-- Executed directly.
-- Environment variables expose interface names, mode info, loot paths, etc.
+- Executed via `bash`.
+- The same environment variables expose mode info, USB functions, UDC and loot paths.
 
 ### Payload Organisation
-- Directory-based discovery with optional manifests.
-- Loot / results written to a known location (`/opt/platypus/state/loot/`) that the web UI can expose for download.
+- Payload files live under `payloads/{ducky,python,bash}/`.
+- Loot / results are written to `/opt/platypus/state/loot/<mode>/` for later download by the Phase 4 web UI.
 
 ---
 

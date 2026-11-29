@@ -1,6 +1,10 @@
+import subprocess
 from pathlib import Path
 
 from platypus.cli import main
+from platypus.gadget.configfs import MemoryFS
+from platypus.modes import write_active_mode
+from platypus.orchestrator import Orchestrator
 
 REPO_MODES = Path(__file__).resolve().parents[1] / "modes"
 
@@ -10,9 +14,24 @@ def make_install_root(tmp_path: Path) -> Path:
     (root / "modes").mkdir(parents=True)
     (root / "state").mkdir()
     (root / "state" / "arming.img").write_bytes(b"\0" * 16)
-    for relative in ("arming.yaml", "examples/hid_ecm.yaml", "examples/attack.yaml"):
+    for relative in (
+        "arming.yaml",
+        "examples/hid_ecm.yaml",
+        "examples/attack.yaml",
+        "examples/loot_demo.yaml",
+    ):
         source = REPO_MODES / relative
         target = root / "modes" / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    repo_root = REPO_MODES.parent
+    for relative in (
+        "payloads/python/hello.py",
+        "payloads/bash/hello.sh",
+        "payloads/ducky/example.txt",
+    ):
+        source = repo_root / relative
+        target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
     return root
@@ -90,3 +109,45 @@ def test_boot_without_active_mode_reports_error(tmp_path: Path, capsys):
 
     assert main(["boot", "--root", str(root)]) == 1
     assert "no active mode" in capsys.readouterr().err
+
+
+def test_payload_validate(tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+
+    assert main(["payload", "validate", "payloads/ducky/example.txt", "--root", str(root)]) == 0
+    assert "DuckyScript OK" in capsys.readouterr().out
+
+    assert main(["payload", "validate", "missing.txt", "--root", str(root)]) == 1
+    assert "does not exist" in capsys.readouterr().err
+
+
+def test_payload_run_python(monkeypatch, tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+    monkeypatch.setattr(
+        "platypus.payloads.runners.subprocess.run",
+        lambda command, **kwargs: subprocess.CompletedProcess(command, 0, stdout="ok"),
+    )
+
+    assert main(["payload", "run", "payloads/python/hello.py", "--root", str(root)]) == 0
+    output = capsys.readouterr().out
+    assert "[OK] python" in output
+    assert "ok" in output
+
+
+def test_boot_no_payloads_does_not_touch_hid(monkeypatch, tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+    write_active_mode(root / "modes", "attack")
+    monkeypatch.setattr(
+        "platypus.cli.Orchestrator",
+        lambda install_root, **kwargs: Orchestrator(
+            install_root,
+            fs=MemoryFS(udcs=["ci-udc"]),
+            udc="ci-udc",
+            **kwargs,
+        ),
+    )
+
+    assert main(["boot", "--root", str(root), "--no-payloads"]) == 0
+    output = capsys.readouterr().out
+    assert "defined (not run)" in output
+    assert "switched active mode to arming" in output

@@ -1,4 +1,4 @@
-REM Example DuckyScript payload (execution arrives in Phase 3)
+REM Example DuckyScript payload
 DELAY 1000
 STRING Hello from Platypus
 ENTER

@@ -1,10 +1,9 @@
 # Mode System & Boot Orchestrator (Phase 2)
 
 Phase 2 adds human-editable YAML modes, the `modes/active` pointer, CLI mode
-commands, and a boot orchestrator that builds the selected USB gadget. Payload
-**execution** is deliberately deferred to Phase 3; parsed payload entries are
-carried through and reported by `platypus boot` so that layer has a clean entry
-point.
+commands, and a boot orchestrator that builds the selected USB gadget. Phase 3
+extends that orchestrator to execute the mode's payloads after the gadget is
+applied. See [payload-runtime.md](payload-runtime.md) for payload details.
 
 ## Mode Files
 
@@ -100,7 +99,8 @@ installed package.
 1. Reads `modes/active`.
 2. Loads and validates that mode.
 3. Tears down and rebuilds the `platypus` gadget via the Phase 1 engine.
-4. Reports queued payloads (execution arrives in Phase 3).
+4. Runs each payload in order and reports per-payload results. Use
+   `platypus boot --no-payloads` to apply the gadget without executing payloads.
 5. Applies `on_finish`:
    - `switch_to <mode>` updates `modes/active` after the gadget is applied.
    - `reboot` / `poweroff` are recorded but **not** executed automatically.
@@ -117,12 +117,13 @@ ready and before Bluetooth starts.
 | `arming` | mass storage | Safe default; backed by `state/arming.img`. |
 | `storage_only` | mass storage | Phase 1 profile mirrored as a mode. |
 | `hid_ecm` | HID + ECM | Composite keyboard and network. |
-| `attack` | HID + ECM | Queues one example DuckyScript file; switches back to `arming` via `on_finish`. |
+| `attack` | HID + ECM | Runs one example DuckyScript file; switches back to `arming` via `on_finish`. |
+| `loot_demo` | HID | Safe Python + Bash loot payloads, no HID keystrokes. |
 
 ## Testing
 
 The mode loader, active pointer, orchestrator transitions, and CLI commands are
-covered by unit tests using an in-memory configfs adapter (60 tests total).
+covered by unit tests using an in-memory configfs adapter (82 tests total after Phase 3).
 
 Hardware validation on the Pi Zero W v1.1 (kernel 6.18) confirmed:
 

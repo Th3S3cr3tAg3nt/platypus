@@ -1,0 +1,145 @@
+# Payload Runtime (Phase 3)
+
+Phase 3 executes the payload entries declared in a mode after its USB gadget is
+applied. It provides a pure-Python DuckyScript interpreter, Python and Bash
+runners, a small helper library, and a predictable loot directory.
+
+## Payload Types
+
+Payload entries in a mode may be strings or mappings:
+
+```yaml
+payload:
+  - payloads/python/hello.py             # type inferred from .py
+  - type: ducky
+    file: payloads/ducky/example.txt
+  - type: bash
+    file: payloads/bash/hello.sh
+    args: ["--verbose"]
+    env:
+      EXTRA: value
+    timeout: 120
+```
+
+| Type | Aliases | Runner |
+|---|---|---|
+| `ducky` | `duckyscript`, `.txt`, `.duck` | In-process interpreter writing HID reports |
+| `python` | `py`, `.py` | `sys.executable <file> [args...]` |
+| `bash` | `shell`, `sh`, `.sh` | `bash <file> [args...]` |
+
+Paths are resolved relative to the install root (`/opt/platypus`) unless they
+are absolute. One failing payload does not stop later payloads; failures are
+reported in `platypus boot` output and give the command a non-zero exit status.
+
+## DuckyScript
+
+The interpreter writes standard 8-byte boot-keyboard reports to `/dev/hidg0`.
+The HID device is opened lazily, so scripts without keystrokes also work on
+modes that do not expose a keyboard.
+
+Supported standard statements:
+
+| Statement | Example | Effect |
+|---|---|---|
+| `REM` | `REM comment` | Ignored |
+| `STRING` | `STRING Hello world` | Type text |
+| `STRINGLN` | `STRINGLN hi` | Type text then press Enter |
+| `DELAY` / `PAUSE` | `DELAY 500` | Wait milliseconds |
+| `DEFAULT_DELAY` | `DEFAULT_DELAY 20` | Delay after each keypress |
+| `REPEAT` | `REPEAT 3` | Repeat the previous statement 3 more times |
+| `ENTER` / `RETURN` | `ENTER` | Press Enter |
+| `ESC`, `TAB`, `BACKSPACE`, `SPACE` | `ESC` | Press named key |
+| `UP`, `DOWN`, `LEFT`, `RIGHT`, `HOME`, `END`, `INSERT`, `DELETE`, `PAGEUP`, `PAGEDOWN`, `F1`–`F12` | `F1` | Press named key |
+| Modifier combos | `GUI r`, `CTRL ALT DEL`, `SHIFT TAB` | Press with modifier bitmask |
+
+Platypus extensions:
+
+| Extension | Example | Effect |
+|---|---|---|
+| `LED` | `LED blink_amber` | Record declarative LED state in `state/led` |
+| `SWITCH_MODE` | `SWITCH_MODE arming` | Change `modes/active` |
+| `WAIT_FOR_IP` | `WAIT_FOR_IP usb0 30` | Wait for IPv4 on an interface (or any non-loopback interface) |
+| `LOOT` | `LOOT note captured text` | Write a loot file |
+| `RUN_PYTHON` | `RUN_PYTHON payloads/python/hello.py` | Run a Python payload |
+| `RUN_BASH` | `RUN_BASH payloads/bash/hello.sh` | Run a Bash payload |
+
+`DELAY` values are milliseconds. Unknown keys or commands produce a
+`DuckySyntaxError` attributed to the source line.
+
+> **Safety**: `STRING` really types into the host attached to the USB port.
+> Use `platypus payload validate` to check scripts without executing them, and
+> test HID payloads only against hardware you control.
+
+## Python and Bash Payloads
+
+Scripts run with the install root as their working directory. Environment:
+
+| Variable | Meaning |
+|---|---|
+| `PLATYPUS_ROOT` | Install root, normally `/opt/platypus` |
+| `PLATYPUS_MODE` | Active mode name, or `manual` for `payload run` |
+| `PLATYPUS_LOOT_DIR` | Per-mode loot directory |
+| `PLATYPUS_UDC` | Bound USB device controller (empty if no gadget status) |
+| `PLATYPUS_USB_FUNCTIONS` | Comma-separated configfs function names |
+| `PYTHONPATH` | Includes the install root so `platypus.payloads` is importable |
+
+Example Python payload:
+
+```python
+import os
+from pathlib import Path
+from platypus.payloads import PayloadContext
+
+context = PayloadContext(os.environ["PLATYPUS_ROOT"], mode_name=os.environ["PLATYPUS_MODE"])
+context.write_loot("result.txt", "captured")
+```
+
+## Helper Library
+
+`platypus.payloads.PayloadContext` exposes:
+
+- `write_loot(name, data)` — write text or bytes under `state/loot/<mode>/`;
+  path traversal in `name` is stripped.
+- `list_loot()` — enumerate captured files.
+- `set_led(state)` — record LED state in `state/led`.
+- `switch_mode(name)` — update the `modes/active` pointer.
+- `interfaces()` — IPv4/IPv6/MAC information parsed from `ip -o addr show`.
+- `wait_for_ip(interface=None, timeout=30, interval=1)` — polling helper used
+  by `WAIT_FOR_IP`.
+
+## CLI
+
+```bash
+platypus payload validate payloads/ducky/example.txt
+platypus payload validate payloads/python/hello.py --type python
+platypus payload run payloads/python/hello.py
+platypus payload run payloads/ducky/example.txt --device /dev/hidg0
+sudo platypus boot                 # gadget + payloads + on_finish
+sudo platypus boot --no-payloads   # gadget only, safe wiring check
+```
+
+## Boot Integration
+
+`platypus boot` now:
+
+1. Applies the active mode's gadget.
+2. Builds a `PayloadContext` with the mode name and gadget status.
+3. Runs each payload in order and prints per-payload results.
+4. Applies `on_finish` transitions.
+5. Exits non-zero if any payload failed.
+
+## Examples
+
+| File | Purpose |
+|---|---|
+| `payloads/ducky/example.txt` | Small HID example (REM/DELAY/STRING/ENTER) |
+| `payloads/python/hello.py` | Writes mode/gadget info as loot |
+| `payloads/bash/hello.sh` | Bash equivalent |
+| `modes/examples/loot_demo.yaml` | HID gadget plus both loot payloads |
+
+## Testing
+
+The runtime is covered by unit tests for parsing, HID reports, extensions,
+context helpers, runners, failure handling, orchestrator integration and CLI
+commands. Hardware validation on the Pi Zero W exercises Python/Bash payloads
+through `platypus payload run` and `platypus boot` without typing into a host.

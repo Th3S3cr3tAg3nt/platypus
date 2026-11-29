@@ -1,0 +1,17 @@
+name: loot_demo
+description: Safe Phase 3 example – HID gadget plus Python and Bash loot payloads
+usb:
+  functions:
+    - hid
+  vid: "0x1d6b"
+  pid: "0x0104"
+  manufacturer: "Platypus"
+  product: "Platypus Loot Demo"
+  max_power: 250
+payload:
+  - type: python
+    file: payloads/python/hello.py
+  - type: bash
+    file: payloads/bash/hello.sh
+led: solid_green
+on_finish: none

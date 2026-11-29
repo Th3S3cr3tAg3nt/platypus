@@ -73,6 +73,8 @@ create_directories() {
         # Fallback if rsync not available
         cp -a "${REPO_DIR}"/* "${INSTALL_ROOT}/" 2>/dev/null || true
     }
+    # Payload scripts are launched directly by name in some workflows.
+    find "${INSTALL_ROOT}/payloads" -type f \( -name '*.sh' -o -name '*.py' \) -exec chmod +x {} + 2>/dev/null || true
 }
 
 install_python_package() {
@@ -254,14 +256,15 @@ process_deps() {
 
 print_final_message() {
     echo
-    log "Platypus installation complete (Phase 2 mode system)."
+    log "Platypus installation complete (Phase 3 payload runtime)."
     echo
     echo "Next steps:"
     echo "  1. Reboot so the mode service and dtoverlay=dwc2 take effect"
     echo "  2. sudo platypus gadget check"
     echo "  3. platypus mode list"
-    echo "  4. sudo platypus mode set arming"
-    echo "  5. sudo platypus boot"
+    echo "  4. platypus payload validate payloads/ducky/example.txt"
+    echo "  5. sudo platypus boot --no-payloads"
+    echo "  6. sudo platypus boot"
     echo
     echo "Documentation: ${INSTALL_ROOT}/docs/"
     echo

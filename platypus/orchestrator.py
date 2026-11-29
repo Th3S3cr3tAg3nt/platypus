@@ -1,9 +1,7 @@
-"""Mode orchestrator – selects the active mode and builds its USB gadget.
+"""Mode orchestrator – selects the active mode and runs its full boot flow.
 
-Phase 2 wires up mode loading, active-mode selection, gadget application and
-``on_finish`` transitions.  Payload execution is intentionally deferred to
-Phase 3; the parsed payload list is carried through so that layer has a clean
-entry point.
+The orchestrator applies the active mode's USB gadget, executes its payloads
+through the Phase 3 runtime, and then applies ``on_finish`` transitions.
 """
 
 from dataclasses import dataclass, field
@@ -19,6 +17,7 @@ from .modes import (
     read_active_mode,
     write_active_mode,
 )
+from .payloads import PayloadContext, PayloadResult, PayloadRunner
 
 
 @dataclass
@@ -28,7 +27,12 @@ class BootResult:
     mode: str
     gadget: Optional[GadgetStatus] = None
     payloads: List[Dict[str, Any]] = field(default_factory=list)
+    results: List[PayloadResult] = field(default_factory=list)
     actions: List[str] = field(default_factory=list)
+
+    @property
+    def has_failures(self) -> bool:
+        return any(not result.ok for result in self.results)
 
     def render(self) -> str:
         lines = [f"[orchestrator] Mode: {self.mode}"]
@@ -36,8 +40,12 @@ class BootResult:
             lines.append(self.gadget.render())
         else:
             lines.append("  Gadget: (not applied)")
-        if self.payloads:
-            lines.append(f"  Payloads: {len(self.payloads)} queued (execution arrives in Phase 3)")
+        if self.results:
+            lines.append(f"  Payloads: {len(self.results)} executed")
+            for result in self.results:
+                lines.append(result.render())
+        elif self.payloads:
+            lines.append(f"  Payloads: {len(self.payloads)} defined (not run)")
         else:
             lines.append("  Payloads: none")
         for action in self.actions:
@@ -52,12 +60,16 @@ class Orchestrator:
         *,
         fs: Optional[ConfigFS] = None,
         udc: Optional[str] = None,
+        runner: Optional[PayloadRunner] = None,
+        run_payloads: bool = True,
     ) -> None:
         self.root = Path(install_root)
         self.modes_dir = self.root / "modes"
         self.active_file = self.modes_dir / "active"
         self.fs = fs
         self.udc = udc
+        self.runner = runner
+        self.run_payloads = run_payloads
 
     def get_active_mode_name(self) -> Optional[str]:
         return read_active_mode(self.modes_dir)
@@ -89,6 +101,13 @@ class Orchestrator:
         manager = GadgetManager(fs=self.fs, udc=self.udc, install_root=self.root)
         status = manager.apply(mode.usb)
 
+        results: List[PayloadResult] = []
+        if self.run_payloads and mode.payload:
+            runner = self.runner or PayloadRunner(
+                PayloadContext(self.root, mode_name=mode.name, gadget=status)
+            )
+            results = runner.run_all(mode.payload)
+
         actions: List[str] = []
         on_finish = mode.on_finish.strip()
         if on_finish.lower() in {"none", ""}:
@@ -112,5 +131,6 @@ class Orchestrator:
             mode=mode.name,
             gadget=status,
             payloads=mode.payload,
+            results=results,
             actions=actions,
         )

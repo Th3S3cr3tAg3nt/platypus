@@ -111,10 +111,13 @@ platypus/
 - systemd unit enabled at install time
 
 ### Phase 3 – Payload Runtime
-- Pure-Python DuckyScript interpreter
-- Python and Bash payload runners
+> Status: complete and hardware-validated. `platypus/payloads` implements the DuckyScript parser/interpreter, Python and Bash runners, `PayloadContext` helpers (network info, loot paths, LED, mode switch), and per-mode loot collection. `platypus boot` now executes payloads after applying the gadget. See [payload-runtime.md](payload-runtime.md).
+
+- Pure-Python DuckyScript interpreter with standard keys, delays, modifiers and Platypus extensions
+- Python and Bash payload runners with environment injection
 - Helper library for payloads (network info, loot paths, LED, mode switch)
-- Basic loot collection
+- Basic loot collection under `state/loot/<mode>/`
+- `platypus payload validate` / `payload run` CLI commands
 
 ### Phase 4 – Bluetooth Management Plane
 - Bluetooth PAN (BNEP) or equivalent

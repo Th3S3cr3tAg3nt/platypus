@@ -6,6 +6,7 @@ import pytest
 from platypus.gadget.configfs import MemoryFS
 from platypus.modes import ModeNotFound, read_active_mode, write_active_mode
 from platypus.orchestrator import Orchestrator
+from platypus.payloads import PayloadResult
 
 REPO_MODES = Path(__file__).resolve().parents[1] / "modes"
 
@@ -24,8 +25,21 @@ def root(tmp_path: Path) -> Path:
     return install_root
 
 
-def make_orchestrator(root: Path, fs: Optional[MemoryFS] = None) -> Orchestrator:
-    return Orchestrator(root, fs=fs or MemoryFS(udcs=["ci-udc"]), udc="ci-udc")
+def make_orchestrator(
+    root: Path, fs: Optional[MemoryFS] = None, **kwargs
+) -> Orchestrator:
+    kwargs.setdefault("run_payloads", False)
+    return Orchestrator(root, fs=fs or MemoryFS(udcs=["ci-udc"]), udc="ci-udc", **kwargs)
+
+
+class FakeRunner:
+    def __init__(self, results):
+        self.results = results
+        self.calls = []
+
+    def run_all(self, payloads):
+        self.calls.append(payloads)
+        return self.results
 
 
 def test_set_active_mode_validates_before_writing(root: Path):
@@ -87,6 +101,51 @@ def test_invalid_switch_to_target_does_not_change_active_mode(root: Path):
 
     assert result.actions and result.actions[0].startswith("invalid switch_to target")
     assert read_active_mode(root / "modes") == "bad_switch"
+
+
+def test_run_executes_payloads_and_reports_failures(root: Path):
+    mode_file = root / "modes" / "with_payloads.yaml"
+    mode_file.write_text(
+        "name: with_payloads\n"
+        "usb:\n"
+        "  functions: [hid]\n"
+        "payload:\n"
+        "  - payloads/python/hello.py\n"
+        "  - payloads/python/broken.py\n",
+        encoding="utf-8",
+    )
+    write_active_mode(root / "modes", "with_payloads")
+    runner = FakeRunner(
+        [
+            PayloadResult("python", "hello.py", True, output="ok"),
+            PayloadResult("python", "broken.py", False, error="boom"),
+        ]
+    )
+
+    result = make_orchestrator(root, runner=runner, run_payloads=True).run()
+
+    assert len(runner.calls) == 1
+    assert len(result.results) == 2
+    assert result.has_failures is True
+    assert "FAILED" in result.render()
+    assert "boom" in result.render()
+
+
+def test_run_can_skip_payloads(root: Path):
+    mode_file = root / "modes" / "with_payloads.yaml"
+    mode_file.write_text(
+        "name: with_payloads\nusb:\n  functions: [hid]\npayload: [payloads/python/hello.py]\n",
+        encoding="utf-8",
+    )
+    write_active_mode(root / "modes", "with_payloads")
+    runner = FakeRunner([])
+
+    result = make_orchestrator(root, runner=runner, run_payloads=False).run()
+
+    assert runner.calls == []
+    assert result.results == []
+    assert result.has_failures is False
+    assert "defined (not run)" in result.render()
 
 
 def test_on_finish_reboot_is_recorded_but_not_executed(root: Path, tmp_path: Path):

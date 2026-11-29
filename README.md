@@ -4,7 +4,7 @@
 
 Platypus brings Bash Bunny-style capabilities to the Raspberry Pi Zero family. It uses USB gadget mode to present multiple device functions (HID, Ethernet, mass storage, serial, etc.), supports DuckyScript and Python/Bash payloads, remembers modes across reboots, and exposes a web management interface over Bluetooth.
 
-> **Status**: Phase 2 complete – mode system, active-mode pointer, and boot orchestrator implemented and verified on Pi Zero W v1.1 (kernel 6.18)  
+> **Status**: Phase 3 complete – payload runtime (DuckyScript, Python/Bash, loot helpers) implemented and verified on Pi Zero W v1.1 (kernel 6.18)  
 > **Hardware**: Raspberry Pi Zero / Zero W / Zero 2 W  
 > **Base OS**: 32-bit Raspberry Pi OS Lite (required for Pi Zero W v1.1)
 
@@ -33,16 +33,18 @@ sudo platypus gadget teardown
 
 `gadget check` verifies the UDC, configfs mount, kernel modules, and firmware overlay settings before you try to apply a profile. All gadget profiles can be dry-run off-device with `platypus gadget plan <profile>`.
 
-Phase 2 adds persistent modes. After the first reboot, the `platypus-mode` service applies the active mode automatically:
+Phase 2 adds persistent modes and Phase 3 executes their payloads. After the first reboot, the `platypus-mode` service applies the active mode and runs its payloads automatically:
 
 ```bash
 platypus mode list
 sudo platypus mode set arming
-sudo platypus boot
-sudo platypus mode apply hid_ecm
+sudo platypus boot                 # gadget + payloads
+sudo platypus boot --no-payloads   # gadget only
+platypus payload validate payloads/ducky/example.txt
+platypus payload run payloads/python/hello.py
 ```
 
-See [Mode System](docs/mode-system.md) for the YAML schema and `on_finish` behaviour. Payload execution arrives in Phase 3.
+See [Mode System](docs/mode-system.md) for the YAML schema and [Payload Runtime](docs/payload-runtime.md) for DuckyScript, runners, environment variables and loot paths.
 
 ## Documentation
 
@@ -50,6 +52,7 @@ See [Mode System](docs/mode-system.md) for the YAML schema and `on_finish` behav
 - [Architecture](docs/architecture.md)
 - [USB Gadget Engine](docs/usb-gadget-engine.md)
 - [Mode System](docs/mode-system.md)
+- [Payload Runtime](docs/payload-runtime.md)
 
 ## Project Layout
 

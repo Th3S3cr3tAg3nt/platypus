@@ -24,6 +24,14 @@ from .gadget.functions import FUNCTIONS
 from .gadget.manager import DEFAULT_GADGET_NAME, DEFAULT_INSTALL_ROOT, parse_id
 from .modes import ModeError, list_modes, read_active_mode
 from .orchestrator import Orchestrator
+from .payloads import (
+    TYPE_ALIASES,
+    PayloadContext,
+    PayloadError,
+    PayloadRunner,
+    infer_payload_type,
+    parse_script,
+)
 
 
 def _arg_id(value: str) -> int:
@@ -56,13 +64,17 @@ def cmd_status(_args: argparse.Namespace) -> int:
 
 
 def cmd_boot(args: argparse.Namespace) -> int:
-    """Called by systemd on boot: apply the active mode's gadget."""
+    """Called by systemd on boot: apply the gadget and run the active mode."""
     try:
-        result = Orchestrator(getattr(args, "root", DEFAULT_INSTALL_ROOT)).run()
-    except (ModeError, GadgetError, OSError) as exc:
+        orchestrator = Orchestrator(
+            getattr(args, "root", DEFAULT_INSTALL_ROOT),
+            run_payloads=not getattr(args, "no_payloads", False),
+        )
+        result = orchestrator.run()
+    except (ModeError, GadgetError, PayloadError, OSError) as exc:
         return _handle_error(exc)
     print(result.render())
-    return 0
+    return 1 if result.has_failures else 0
 
 
 def _add_spec_arguments(parser: argparse.ArgumentParser) -> None:
@@ -262,6 +274,37 @@ def cmd_mode_apply(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_payload_validate(args: argparse.Namespace) -> int:
+    payload_type = (args.type or infer_payload_type(args.file)).lower()
+    path = Path(args.file).expanduser()
+    if not path.is_absolute():
+        path = Path(args.root) / path
+    if not path.is_file():
+        return _handle_error(PayloadError(f"payload file does not exist: {path}"))
+    try:
+        if payload_type in {"ducky", "duckyscript"}:
+            commands = parse_script(path.read_text(encoding="utf-8"))
+            print(f"DuckyScript OK: {path} ({len(commands)} commands)")
+        else:
+            print(f"{payload_type} payload OK: {path}")
+    except (PayloadError, OSError) as exc:
+        return _handle_error(exc)
+    return 0
+
+
+def cmd_payload_run(args: argparse.Namespace) -> int:
+    payload_type = (args.type or infer_payload_type(args.file)).lower()
+    payload: dict = {"type": payload_type, "file": args.file}
+    if getattr(args, "arg", None):
+        payload["args"] = args.arg
+    if getattr(args, "device", None):
+        payload["device"] = args.device
+    context = PayloadContext(args.root, mode_name=getattr(args, "mode", None) or "manual")
+    result = PayloadRunner(context).run_one(payload)
+    print(result.render())
+    return 0 if result.ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="platypus",
@@ -274,6 +317,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("status", help="Show current status")
     boot = sub.add_parser("boot", help="Boot-time orchestrator (used by systemd)")
     _add_root_argument(boot)
+    boot.add_argument(
+        "--no-payloads",
+        action="store_true",
+        help="apply the gadget without running payloads",
+    )
 
     gadget = sub.add_parser("gadget", help="Inspect and manage USB gadgets")
     gadget_sub = gadget.add_subparsers(dest="gadget_command")
@@ -326,6 +374,24 @@ def build_parser() -> argparse.ArgumentParser:
     _add_root_argument(mode_apply)
     mode_apply.set_defaults(handler=cmd_mode_apply)
 
+    payload = sub.add_parser("payload", help="Inspect and run payloads")
+    payload_sub = payload.add_subparsers(dest="payload_command")
+
+    payload_validate = payload_sub.add_parser("validate", help="Parse/check a payload file")
+    payload_validate.add_argument("file", help="payload path (absolute or relative to --root)")
+    payload_validate.add_argument("--type", choices=sorted(set(TYPE_ALIASES.values())), default=None)
+    _add_root_argument(payload_validate)
+    payload_validate.set_defaults(handler=cmd_payload_validate)
+
+    payload_run = payload_sub.add_parser("run", help="Run a single payload")
+    payload_run.add_argument("file", help="payload path (absolute or relative to --root)")
+    payload_run.add_argument("--type", choices=sorted(set(TYPE_ALIASES.values())), default=None)
+    payload_run.add_argument("--mode", default=None, help="mode name exposed to the payload")
+    payload_run.add_argument("--arg", action="append", help="argument passed to a Python/Bash payload")
+    payload_run.add_argument("--device", default=None, help="HID device for DuckyScript")
+    _add_root_argument(payload_run)
+    payload_run.set_defaults(handler=cmd_payload_run)
+
     return parser
 
 
@@ -339,7 +405,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_status(args)
     if args.command == "boot":
         return cmd_boot(args)
-    if args.command in {"gadget", "mode"}:
+    if args.command in {"gadget", "mode", "payload"}:
         handler: Any = getattr(args, "handler", None)
         if handler is None:
             parser.parse_args([args.command, "--help"])
