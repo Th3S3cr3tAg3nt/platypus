@@ -92,7 +92,7 @@ platypus/
 - Project plan + architecture docs
 
 ### Phase 1 – USB Gadget Engine
-> Status: complete. Implemented in `platypus/gadget` and verified on Raspberry Pi Zero W v1.1 (32-bit OS): UDC enumeration, configfs preflight, and `hid_only` apply all pass on hardware. Remaining profiles can be exercised with `sudo platypus gadget apply <profile>`.
+> Status: complete. Implemented in `platypus/gadget` and verified on Raspberry Pi Zero W v1.1 (32-bit OS Lite, kernel 6.18). All seven built-in profiles apply and tear down cleanly, including the composite `hid_ecm` and `hid_storage` profiles. `sudo platypus gadget check` reports all prerequisites satisfied.
 
 - Python helpers for configfs
 - Support for HID, RNDIS/ECM, Mass Storage, ACM

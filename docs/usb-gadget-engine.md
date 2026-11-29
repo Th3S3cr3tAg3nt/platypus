@@ -75,12 +75,31 @@ sudo ls /sys/kernel/config/usb_gadget
 | Mode name | configfs function | Attributes written | Host result |
 |---|---|---|---|
 | `hid` | `hid.usb0` | `report_desc`, `report_length` (8), optional `protocol`/`subclass` | `/dev/hidg0` boot keyboard |
-| `ecm` | `ecm.usb0` | `ifname` (default `usb0`) | Ethernet over USB for Linux/macOS |
-| `rndis` | `rndis.usb0` | `ifname`, `qw_sign`, `b_vendor_code` | RNDIS networking for Windows |
+| `ecm` | `ecm.usb0` | `ifname` pattern (default `usb%d`) | Ethernet over USB for Linux/macOS |
+| `rndis` | `rndis.usb0` | `ifname` pattern, OS descriptors (`qw_sign`, `b_vendor_code`, `compatible_id`) | RNDIS networking for Windows |
 | `mass_storage` | `mass_storage.usb0` | `lun.0/file`, optional `ro`/`removable`/`cdrom` | USB disk backed by a file |
 | `acm` | `acm.usb0` | none | `/dev/ttyGS0` serial console |
 
 Aliases: `keyboard` → `hid`, `ethernet` → `ecm`, `serial` → `acm`, `storage` → `mass_storage`.
+
+Kernel notes:
+- `ifname` must be a pattern containing `%d` on kernel 5.12+ (e.g. `usb%d`). Legacy exact names such as `usb0` are converted automatically.
+- RNDIS OS descriptors moved to gadget-level `os_desc/` and `interface.rndis/` in newer kernels; older layouts are still supported.
+- `lun.0` is created automatically by configfs for `mass_storage.usb0`.
+
+## Hardware validation
+
+Verified on Raspberry Pi Zero W v1.1, 32-bit Raspberry Pi OS Lite, kernel 6.18. All built-in profiles apply and tear down cleanly:
+
+```text
+acm_only      -> /dev/ttyGS0
+storage_only  -> file-backed disk
+ecm_only      -> /sys/class/net/usb0
+rndis_only    -> /sys/class/net/usb0
+hid_ecm       -> /dev/hidg0 + /sys/class/net/usb0
+hid_storage   -> /dev/hidg0 + disk
+hid_only      -> /dev/hidg0
+```
 
 By default `ecm` and `rndis` cannot be combined in one gadget. Pass `--allow-multiple-network` only if you have a specific reason.
 

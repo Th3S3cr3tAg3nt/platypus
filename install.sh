@@ -98,6 +98,8 @@ install_python_package() {
 #!/bin/bash
 INSTALL_ROOT="/opt/platypus"
 source "${INSTALL_ROOT}/venv/bin/activate"
+# Avoid a ~/platypus source checkout shadowing the installed package.
+cd "${INSTALL_ROOT}" || exit 1
 exec python -m platypus "$@"
 EOF
     chmod +x /usr/local/bin/platypus
