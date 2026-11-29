@@ -11,7 +11,7 @@ volatile state to `/run` (tmpfs) or another writable mount.
 |---|---|---|
 | `<root>/state/bluetooth/` | Bluetooth manager (PID files, `dnsmasq.conf`, leases) | Volatile; tmpfs is fine. |
 | `<root>/state/loot/<mode>/` | Payload runners, web UI downloads/deletes | Volatile unless you explicitly persist captures. |
-| `<root>/state/platypus.log` | Service journal/log view | Volatile; journald already persists service logs. |
+| `<root>/state/platypus.log` | CLI/web activity audit trail | Volatile; journald still persists service logs. |
 | `<root>/state/led` | `LED` DuckyScript extension | Volatile. |
 | `<root>/state/arming.img` | Mass-storage backing file | Keep persistent, or point elsewhere with `PLATYPUS_ARMING_IMAGE`. |
 | `<root>/modes/` and `<root>/payloads/` | Web UI and operators | Persistent: these are user-editable definitions. |
@@ -36,8 +36,8 @@ platypus state                 # print resolved paths and active overrides
 sudo platypus state --prepare  # create the directories before starting services
 ```
 
-The Bluetooth manager, payload context, web loot/log pages and the default
-mass-storage backing file all use these resolved paths.
+The Bluetooth manager, payload context, CLI/web activity log, web loot/log
+pages and the default mass-storage backing file all use these resolved paths.
 
 ## Example systemd drop-in
 

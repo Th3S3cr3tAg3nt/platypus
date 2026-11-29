@@ -66,6 +66,23 @@ def test_pages_render(client):
         assert "Platypus" in response.text
 
 
+def test_web_records_activity_log(client):
+    web, root = client
+
+    web.get("/", auth=("platypus", "wrong"))
+    web.post("/api/modes", json={"name": "demo.yaml", "content": VALID_MODE}, auth=AUTH)
+    (root / "state" / "loot" / "note.txt").write_text("x", encoding="utf-8")
+    web.post("/api/loot/note.txt/delete", auth=AUTH)
+
+    log = (root / "state" / "platypus.log").read_text(encoding="utf-8")
+    assert "AUTH client=" in log and "result=denied" in log
+    assert "MODE_UPLOAD path=demo.yaml" in log
+    assert "LOOT_DELETE path=note.txt" in log
+
+    logs_page = web.get("/logs", auth=AUTH)
+    assert "MODE_UPLOAD path=demo.yaml" in logs_page.text
+
+
 def test_mode_upload_validate_activate_and_delete(client):
     web, root = client
 

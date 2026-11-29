@@ -124,6 +124,17 @@ def test_payload_validate(tmp_path: Path, capsys):
     assert "does not exist" in capsys.readouterr().err
 
 
+def test_cli_records_activity_log(tmp_path: Path):
+    root = make_install_root(tmp_path)
+
+    main(["payload", "validate", "payloads/ducky/example.txt", "--root", str(root)])
+    main(["payload", "validate", "missing.txt", "--root", str(root)])
+
+    lines = (root / "state" / "platypus.log").read_text(encoding="utf-8").splitlines()
+    assert "CLI command=payload validate result=ok" in lines[0]
+    assert "CLI command=payload validate result=error" in lines[1]
+
+
 def test_payload_run_python(monkeypatch, tmp_path: Path, capsys):
     root = make_install_root(tmp_path)
     monkeypatch.setattr(

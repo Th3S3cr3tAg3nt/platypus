@@ -9,6 +9,23 @@ has not published a numbered release yet, so all work is tracked under
 
 ## [Unreleased]
 
+### Added — Tidy-up (post-plan)
+
+- A HID rickroll DuckyScript demo (`payloads/ducky/rickroll.txt`) that opens the
+  classic video via `GUI r`, `STRING` and `ENTER`. It is syntax-validated in
+  tests but explicitly marked unsafe to run against a real host.
+- A small append-only activity log (`platypus/log.py`) written by every CLI
+  command and by web auth failures, mode/payload/loot changes and payload runs.
+  Secret-looking fields are redacted and write failures are ignored. The `/logs`
+  page now tails the last 200 entries.
+
+### Changed — Tidy-up (post-plan)
+
+- Removed the now-redundant `.gitkeep` files from `payloads/bash`, `payloads/ducky`
+  and `payloads/python`; each directory already contains tracked examples.
+- Corrected stale "Phase 4" / "planned" wording in the README, project plan and
+  activity-log documentation.
+
 ### Added — Phase 4 (complete, hardware-validated)
 
 - Bluetooth PAN (BNEP): the Pi acts as a NAP on the private `br0` bridge

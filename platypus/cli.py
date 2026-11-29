@@ -25,6 +25,7 @@ from .deps import DependencyError, DependencyManager
 from .gadget.errors import GadgetError, InvalidSpec
 from .gadget.functions import FUNCTIONS
 from .gadget.manager import DEFAULT_GADGET_NAME, DEFAULT_INSTALL_ROOT, parse_id
+from .log import record
 from .modes import ModeError, list_modes, read_active_mode
 from .orchestrator import Orchestrator
 from .paths import runtime_paths
@@ -673,10 +674,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Optional[List[str]] = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-
+def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if args.version or args.command == "version":
         return cmd_version(args)
     if args.command == "status":
@@ -692,6 +690,32 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     parser.print_help()
     return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    result = _dispatch(parser, args)
+
+    command = getattr(args, "command", None) or "version"
+    subcommand = next(
+        (
+            getattr(args, name)
+            for name in (
+                "gadget_command",
+                "mode_command",
+                "payload_command",
+                "bluetooth_command",
+                "wifi_command",
+            )
+            if getattr(args, name, None)
+        ),
+        None,
+    )
+    label = " ".join(part for part in (command, subcommand) if part)
+    root = Path(getattr(args, "root", DEFAULT_INSTALL_ROOT))
+    record(root, "cli", command=label, result="ok" if result == 0 else "error")
+    return result
 
 
 if __name__ == "__main__":

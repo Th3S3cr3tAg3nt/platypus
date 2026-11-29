@@ -23,6 +23,7 @@ from ..bluetooth import BluetoothManager
 from ..config import Config, load_config
 from ..gadget import GadgetManager
 from ..gadget.errors import GadgetError
+from ..log import record, tail
 from ..modes import MODE_SUFFIXES, list_modes, load_mode, read_active_mode, write_active_mode
 from ..paths import runtime_paths
 from ..payloads import (
@@ -102,23 +103,32 @@ def create_app(
 
     app = FastAPI(title="Platypus Management", docs_url=None, redoc_url=None)
 
+    def audit(event: str, **fields: Any) -> None:
+        record(cfg.root, event, **fields)
+
     def require_auth(request: Request) -> None:
         if not cfg.web.auth_enabled:
             return
+
+        def denied() -> HTTPException:
+            client = request.client.host if request.client else "unknown"
+            audit("auth", result="denied", client=client)
+            return _auth_error()
+
         header = request.headers.get("authorization", "")
         if not header.lower().startswith("basic "):
-            raise _auth_error()
+            raise denied()
         try:
             decoded = base64.b64decode(header.split(None, 1)[1], validate=True).decode("utf-8")
         except (ValueError, UnicodeDecodeError) as exc:
-            raise _auth_error() from exc
+            raise denied() from exc
         username, separator, password = decoded.partition(":")
         if not separator:
-            raise _auth_error()
+            raise denied()
         if not hmac.compare_digest(username.encode("utf-8"), cfg.web.user.encode("utf-8")) or not hmac.compare_digest(
             password.encode("utf-8"), cfg.web.pin.encode("utf-8")
         ):
-            raise _auth_error()
+            raise denied()
 
     def page(request: Request, template: str, **context: Any) -> HTMLResponse:
         shared = {
@@ -261,6 +271,7 @@ def create_app(
             raise HTTPException(status_code=400, detail="mode must be a mapping with a 'usb' section")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
+        audit("mode_upload", path=str(target.relative_to(modes_dir)))
         return JSONResponse({"ok": True, "path": str(target.relative_to(modes_dir))})
 
     @app.post("/api/modes/{path:path}/activate")
@@ -275,6 +286,7 @@ def create_app(
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         write_active_mode(modes_dir, mode.name)
+        audit("mode_activate", mode=mode.name)
         return JSONResponse({"ok": True, "active": mode.name})
 
     @app.post("/api/modes/{path:path}/delete")
@@ -283,6 +295,7 @@ def create_app(
         if not target.is_file():
             raise HTTPException(status_code=404, detail="mode not found")
         target.unlink()
+        audit("mode_delete", path=path)
         return JSONResponse({"ok": True})
 
     # -- payloads -------------------------------------------------------
@@ -321,6 +334,7 @@ def create_app(
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
+        audit("payload_save", path=path)
         return JSONResponse({"ok": True, "path": path})
 
     @app.post("/api/payloads")
@@ -340,6 +354,7 @@ def create_app(
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
+        audit("payload_upload", path=str(target.relative_to(payloads_dir)))
         return JSONResponse({"ok": True, "path": str(target.relative_to(payloads_dir))})
 
     @app.post("/api/payloads/{path:path}/run")
@@ -351,6 +366,7 @@ def create_app(
         result = PayloadRunner(context).run_one(
             {"type": infer_payload_type(target), "file": str(target)}
         )
+        audit("payload_run", path=path, ok=result.ok)
         return JSONResponse(asdict(result))
 
     @app.post("/api/payloads/{path:path}/delete")
@@ -359,6 +375,7 @@ def create_app(
         if not target.is_file():
             raise HTTPException(status_code=404, detail="payload not found")
         target.unlink()
+        audit("payload_delete", path=path)
         return JSONResponse({"ok": True})
 
     # -- loot and logs --------------------------------------------------
@@ -379,17 +396,16 @@ def create_app(
         if not target.is_file():
             raise HTTPException(status_code=404, detail="loot file not found")
         target.unlink()
+        audit("loot_delete", path=path)
         return JSONResponse({"ok": True})
 
     @app.get("/logs", response_class=HTMLResponse)
     async def logs_page(request: Request, _: None = Depends(require_auth)) -> HTMLResponse:
-        log_path = runtime_paths(cfg.root).log_file
-        lines: List[str] = []
-        if log_path.is_file():
-            try:
-                lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]
-            except OSError:
-                lines = []
-        return page(request, "logs.html", lines=lines, log_path=str(log_path))
+        return page(
+            request,
+            "logs.html",
+            lines=tail(cfg.root, 200),
+            log_path=str(runtime_paths(cfg.root).log_file),
+        )
 
     return app

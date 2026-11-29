@@ -40,3 +40,13 @@ def test_safe_ducky_examples_avoid_string_keystrokes(filename: str):
         for command in parse_script(text)
         if command.name in {"STRING", "STRINGLN", "TYPE"}
     ]
+
+
+def test_rickroll_is_validated_hid_demo_not_safe_example():
+    text = (DUCKY_DIR / "rickroll.txt").read_text(encoding="utf-8")
+    commands = parse_script(text)
+    names = {command.name for command in commands}
+
+    validate_script(text)
+    assert {"GUI", "STRING", "ENTER"} <= names
+    assert "rickroll.txt" not in SAFE_DUCKY_EXAMPLES

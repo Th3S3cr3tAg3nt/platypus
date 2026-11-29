@@ -189,6 +189,16 @@ Implemented in `platypus/bluetooth` and `platypus/web`. On boot (or on demand) t
 
 **Fallback**: the CLI remains available over serial/SSH; `platypus bluetooth web --host 127.0.0.1` can run the UI locally for validation.
 
+### Activity Log
+
+`platypus/log.py` appends a one-line audit trail to `state/platypus.log` (or
+`PLATYPUS_LOG_FILE`): every CLI command with its result, web mode/payload/loot
+changes, payload runs and rejected auth attempts. Secret-looking fields
+(`psk`, `pin`, `password`, `passphrase`, `secret`, `auth`) are redacted, and
+write failures are ignored so a read-only root cannot break a command or
+request. The `/logs` page shows the last 200 lines. This is an operator audit
+trail, not a replacement for journald service logs.
+
 ## 7b. Wi-Fi AP Fallback
 
 Implemented in `platypus/wifi` as an on-demand, isolated management network.

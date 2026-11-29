@@ -5,7 +5,7 @@
 **Inspiration**: Hak5 Bash Bunny + PoisonTap-style USB gadget attacks  
 **Primary language**: Python 3  
 **Management channel**: Bluetooth (web UI)  
-**GitHub**: https://github.com/Th3S3cr3tAg3nt/platypus (planned)
+**GitHub**: https://github.com/Th3S3cr3tAg3nt/platypus
 
 ---
 
