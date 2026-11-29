@@ -120,6 +120,10 @@ sudo platypus boot                 # gadget + payloads + on_finish
 sudo platypus boot --no-payloads   # gadget only, safe wiring check
 ```
 
+On an installed Pi, `state/` is root-owned, so payloads that write loot or LED
+state need `sudo platypus payload run ...` unless `PLATYPUS_STATE_DIR` is
+redirected to a writable location.
+
 ## Boot Integration
 
 `platypus boot` now:

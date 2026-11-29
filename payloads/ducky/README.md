@@ -22,10 +22,12 @@ platypus payload validate payloads/ducky/loot_demo.txt
 Run a script through the payload context (which supplies `LED` and `LOOT`):
 
 ```sh
-platypus payload run payloads/ducky/led_signal.txt
-platypus payload run payloads/ducky/loot_demo.txt
+sudo platypus payload run payloads/ducky/led_signal.txt
+sudo platypus payload run payloads/ducky/loot_demo.txt
 ```
 
-Paths are resolved relative to `--root` (default `/opt/platypus`). Do not run
+`state/` is root-owned after `install.sh`, so live runs need `sudo` unless you
+redirect `PLATYPUS_STATE_DIR` to a writable location. Paths are resolved
+relative to `--root` (default `/opt/platypus`). Do not run
 payloads against a connected USB host; these examples are safe but still set
 LED state and write loot files.
