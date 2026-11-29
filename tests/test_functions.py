@@ -88,6 +88,22 @@ def test_create_function_writes_rndis_attributes():
     assert fs.read_text("platypus/functions/rndis.usb0/ifname") == "usb%d"
 
 
+def test_create_function_rndis_modern_os_desc_layout():
+    """Kernels 5.12+ keep OS descriptors at gadget/interface level."""
+    fs = MemoryFS()
+    fs.mkdir("platypus/os_desc", parents=True)
+    fs.mkdir("platypus/functions/rndis.usb0/os_desc/interface.rndis", parents=True)
+
+    create_function(fs, "platypus", FunctionRequest("rndis"), Path("/opt/platypus"))
+
+    assert fs.read_text("platypus/os_desc/qw_sign") == "MSFT100"
+    assert fs.read_text("platypus/os_desc/b_vendor_code") == "0xCD"
+    assert fs.read_text("platypus/os_desc/use") == "1"
+    iface = "platypus/functions/rndis.usb0/os_desc/interface.rndis"
+    assert fs.read_text(f"{iface}/compatible_id") == "RNDIS"
+    assert fs.read_text(f"{iface}/sub_compatible_id") == "5162001"
+
+
 def test_network_ifname_is_a_kernel_compatible_pattern():
     """Modern kernels reject exact names; ifname must contain '%d'."""
     fs = MemoryFS()

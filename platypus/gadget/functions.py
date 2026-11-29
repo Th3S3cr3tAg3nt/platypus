@@ -98,8 +98,30 @@ def _configure_ecm(fs: FsAdapter, function_dir: str, options: Dict[str, Any]) ->
 
 def _configure_rndis(fs: FsAdapter, function_dir: str, options: Dict[str, Any]) -> None:
     fs.write_text(f"{function_dir}/ifname", _ifname_pattern(options.get("ifname", "usb%d")))
-    fs.write_text(f"{function_dir}/qw_sign", str(options.get("qw_sign", "MSFT100")))
-    fs.write_text(f"{function_dir}/b_vendor_code", str(options.get("vendor_code", "0xCD")))
+
+    qw_sign = str(options.get("qw_sign", "MSFT100"))
+    vendor_code = str(options.get("vendor_code", "0xCD"))
+    gadget = function_dir.split("/", 1)[0]
+
+    # Kernels 5.12+ moved RNDIS OS descriptors out of the function
+    # directory: the signature lives at gadget level and the interface
+    # IDs live under os_desc/interface.rndis.  Fall back to the legacy
+    # attributes when those directories are absent (older kernels / dry run).
+    os_desc = f"{gadget}/os_desc"
+    interface_os_desc = f"{function_dir}/os_desc/interface.rndis"
+    if fs.is_dir(os_desc) and fs.is_dir(interface_os_desc):
+        fs.write_text(f"{os_desc}/qw_sign", qw_sign)
+        fs.write_text(f"{os_desc}/b_vendor_code", vendor_code)
+        fs.write_text(f"{interface_os_desc}/compatible_id", str(options.get("compatible_id", "RNDIS")))
+        fs.write_text(
+            f"{interface_os_desc}/sub_compatible_id",
+            str(options.get("sub_compatible_id", "5162001")),
+        )
+        # Enable OS descriptors last, after all fields are populated.
+        fs.write_text(f"{os_desc}/use", "1")
+    else:
+        fs.write_text(f"{function_dir}/qw_sign", qw_sign)
+        fs.write_text(f"{function_dir}/b_vendor_code", vendor_code)
 
 
 def _configure_mass_storage(fs: FsAdapter, function_dir: str, options: Dict[str, Any]) -> None:
