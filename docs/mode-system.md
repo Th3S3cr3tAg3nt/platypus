@@ -123,7 +123,7 @@ ready and before Bluetooth starts.
 ## Testing
 
 The mode loader, active pointer, orchestrator transitions, and CLI commands are
-covered by unit tests using an in-memory configfs adapter (108 tests total after Phase 4). The Phase 4 web UI can also activate a mode for the next boot at `/modes`; it does not reboot or tear down the current gadget.
+covered by unit tests using an in-memory configfs adapter (113 tests total after Phase 4). The Phase 4 web UI can also activate a mode for the next boot at `/modes`; it does not reboot or tear down the current gadget.
 
 Hardware validation on the Pi Zero W v1.1 (kernel 6.18) confirmed:
 

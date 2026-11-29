@@ -120,19 +120,20 @@ platypus/
 - `platypus payload validate` / `payload run` CLI commands
 
 ### Phase 4 – Bluetooth Management Plane
-> Status: complete and hardware-validated. `platypus/bluetooth` configures the adapter and a `br0` NAP (BlueZ `bt-network` + `dnsmasq`), and `platypus/web` provides an authenticated FastAPI UI bound to the bridge address. See [bluetooth-management.md](bluetooth-management.md).
+> Status: complete and hardware-validated. `platypus/bluetooth` configures the adapter and a `br0` NAP (BlueZ `bt-network` + `dnsmasq`), starts a headless `bt-agent` for paired PAN clients, and `platypus/web` provides an authenticated FastAPI UI bound to the bridge address. See [bluetooth-management.md](bluetooth-management.md).
 
 - Bluetooth PAN (BNEP) via `bt-network --server nap` on `br0` (10.42.0.1/24)
+- Headless `bt-agent -c NoInputNoOutput` so paired clients need no manual Pi-side trust
 - FastAPI + Jinja2 web UI bound to the Bluetooth bridge, launched by `platypus-bluetooth.service`
 - Mode switching for next boot, in-browser mode/payload editor, status and loot download
 - HTTP Basic authentication with configurable user/PIN and path-traversal protections
-- CLI: `platypus bluetooth status|configure|network|start|stop|web`
+- CLI: `platypus bluetooth status|configure|network|start|stop|web|trust|untrust`
 
 Validation on Pi Zero W v1.1 (kernel 6.18): soft rfkill unblock, adapter naming,
 `br0` NAP start/stop, DHCP-only dnsmasq, web auth/pages/API, mode activation,
-safe payload run, loot download, traversal rejection and a clean
-`platypus-bluetooth.service` start/stop cycle. Details in
-[bluetooth-management.md](bluetooth-management.md).
+safe payload run, loot download, traversal rejection, headless PAN authorization
+with the laptop untrusted on the Pi, and a clean `platypus-bluetooth.service`
+start/stop cycle. Details in [bluetooth-management.md](bluetooth-management.md).
 
 ### Phase 5 – Polish & Ecosystem
 - systemd units

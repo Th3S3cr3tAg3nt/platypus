@@ -6,8 +6,10 @@ command is injectable so unit tests can exercise configuration and teardown
 without touching a real adapter.
 """
 
+import os
 import re
 import shutil
+import signal
 import subprocess
 import time
 from dataclasses import dataclass
@@ -20,6 +22,9 @@ from .errors import BluetoothError
 CommandRunner = Callable[[List[str]], Any]
 ProcessScanner = Callable[[], List[str]]
 PanPidScanner = Callable[[str], List[int]]
+AgentLauncher = Callable[[], int]
+AgentStopper = Callable[[int], None]
+PidChecker = Callable[[int], bool]
 
 
 def _default_runner(argv: Sequence[str]) -> subprocess.CompletedProcess:
@@ -66,6 +71,45 @@ def _default_pan_pid_scan(bridge: str) -> List[int]:
     return pids
 
 
+def _default_agent_launcher() -> int:
+    """Start a headless BlueZ agent that auto-authorizes PAN services."""
+
+    process = subprocess.Popen(
+        ["/bin/sh", "-c", "yes | bt-agent -c NoInputNoOutput"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return process.pid
+
+
+def _default_pid_exists(pid: int) -> bool:
+    return Path(f"/proc/{pid}").exists()
+
+
+def _default_agent_stopper(pid: int) -> None:
+    try:
+        os.killpg(os.getpgid(pid), signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    except PermissionError:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            return
+    time.sleep(0.2)
+    try:
+        os.killpg(os.getpgid(pid), signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
 @dataclass
 class BluetoothStatus:
     """Read-only snapshot of adapter, PAN and DHCP state."""
@@ -77,6 +121,7 @@ class BluetoothStatus:
     discoverable: bool = False
     pairable: bool = False
     pan_registered: bool = False
+    auth_agent: bool = False
     bridge: str = "br0"
     bridge_address: str = ""
     bridge_up: bool = False
@@ -91,6 +136,7 @@ class BluetoothStatus:
             f"  Discoverable  : {'yes' if self.discoverable else 'no'}",
             f"  Pairable      : {'yes' if self.pairable else 'no'}",
             f"  PAN server    : {'registered' if self.pan_registered else 'not registered'}",
+            f"  Auth agent    : {'running' if self.auth_agent else 'stopped'}",
             f"  Bridge        : {self.bridge} ({'up' if self.bridge_up else 'down'})",
             f"  Bridge IP     : {self.bridge_address or '(none)'}",
             f"  DHCP/DNS      : {'running' if self.dhcp_running else 'stopped'}",
@@ -110,6 +156,10 @@ class BluetoothManager:
         sleep_fn: Callable[[float], None] = time.sleep,
         rfkill_root: Optional[Path] = None,
         pan_pid_scan: Optional[PanPidScanner] = None,
+        agent_launcher: Optional[AgentLauncher] = None,
+        agent_stopper: Optional[AgentStopper] = None,
+        agent_available: Optional[bool] = None,
+        pid_exists: Optional[PidChecker] = None,
     ) -> None:
         self.config = config
         self.runner = runner or _default_runner
@@ -117,6 +167,12 @@ class BluetoothManager:
         self.sleep_fn = sleep_fn
         self.rfkill_root = rfkill_root or Path("/sys/class/rfkill")
         self.pan_pid_scan = pan_pid_scan or _default_pan_pid_scan
+        self.agent_launcher = agent_launcher or _default_agent_launcher
+        self.agent_stopper = agent_stopper or _default_agent_stopper
+        self.agent_available = (
+            bool(shutil.which("bt-agent")) if agent_available is None else agent_available
+        )
+        self.pid_exists = pid_exists or _default_pid_exists
 
     # -- command helpers ------------------------------------------------
     def _run(self, argv: Sequence[str]) -> Any:
@@ -180,6 +236,69 @@ class BluetoothManager:
             return False
         return fallback
 
+    # -- authorization agent --------------------------------------------
+    @property
+    def agent_pid_file(self) -> Path:
+        return self.config.state_dir / "bt-agent.pid"
+
+    def agent_pid(self) -> Optional[int]:
+        try:
+            return int(self.agent_pid_file.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            return None
+
+    def agent_running(self) -> bool:
+        pid = self.agent_pid()
+        return pid is not None and self.pid_exists(pid)
+
+    def start_agent(self) -> bool:
+        """Start bt-agent so paired clients can use the NAP without manual trust."""
+
+        if not self.agent_available:
+            return False
+        if self.agent_running():
+            return True
+        pid = int(self.agent_launcher())
+        self.config.state_dir.mkdir(parents=True, exist_ok=True)
+        self.agent_pid_file.write_text(str(pid), encoding="utf-8")
+        return True
+
+    def stop_agent(self) -> None:
+        pid = self.agent_pid()
+        if pid is None:
+            return
+        if self.pid_exists(pid):
+            self.agent_stopper(pid)
+        self.agent_pid_file.unlink(missing_ok=True)
+
+    # -- paired device trust ---------------------------------------------
+    def set_device_trusted(self, address: str, trusted: bool = True) -> str:
+        """Set BlueZ `Trusted` on a paired device; return its D-Bus path.
+
+        The authorization agent removes the need for this during normal PAN
+        setup, but explicit trust helps with automatic reconnects and recovery
+        when an older install has no agent running.
+        """
+
+        normalized = address.strip().replace("-", ":").upper()
+        if not re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", normalized):
+            raise BluetoothError(f"invalid Bluetooth address: {address}")
+        device_path = f"{self._adapter_path()}/dev_{normalized.replace(':', '_')}"
+        self._checked(
+            [
+                "busctl",
+                "--system",
+                "set-property",
+                "org.bluez",
+                device_path,
+                "org.bluez.Device1",
+                "Trusted",
+                "b",
+                "true" if trusted else "false",
+            ]
+        )
+        return device_path
+
     def _unblock_soft_rfkill(self) -> bool:
         """Clear software-only Bluetooth blocks; never override a hard block."""
 
@@ -230,6 +349,7 @@ class BluetoothManager:
             discoverable=discoverable,
             pairable=pairable,
             pan_registered=self.pan_registered(),
+            auth_agent=self.agent_running(),
             bridge=self.config.bridge,
             bridge_address=addr_match.group(1) if addr_match else "",
             bridge_up=bridge_up,
@@ -315,6 +435,7 @@ class BluetoothManager:
         """Create the bridge, register a NAP server and start DHCP/DNS."""
 
         name = self.configure_adapter()
+        self.start_agent()
         bridge = self.config.bridge
         link = self._run(["ip", "-o", "link", "show", bridge])
         if getattr(link, "returncode", 1) != 0:
@@ -374,6 +495,7 @@ class BluetoothManager:
             self.sleep_fn(0.2)
         self._run(["ip", "link", "set", self.config.bridge, "down"])
         self._run(["ip", "link", "delete", self.config.bridge])
+        self.stop_agent()
 
     # -- helpers --------------------------------------------------------
     def _dnsmasq_config(self) -> str:

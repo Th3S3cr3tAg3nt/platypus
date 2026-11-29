@@ -19,6 +19,7 @@ class FakeRunner:
     def __init__(self, *, link_exists: bool = True, fail_up: bool = False) -> None:
         self.commands = []
         self.processes = []
+        self.agent_stops = []
         self.link_exists = link_exists
         self.fail_up = fail_up
         self.properties = {"Discoverable": True, "Pairable": True}
@@ -60,6 +61,10 @@ def make_manager(tmp_path: Path, **kwargs):
         sleep_fn=lambda _seconds: None,
         rfkill_root=tmp_path / "rfkill",
         pan_pid_scan=lambda bridge: [],
+        agent_launcher=lambda: 987654,
+        agent_stopper=runner.agent_stops.append,
+        agent_available=True,
+        pid_exists=lambda _pid: True,
     )
     return manager, runner
 
@@ -86,6 +91,15 @@ def test_status_uses_bluez_pairable_property(tmp_path: Path):
 
     assert status.pairable is False
     assert status.discoverable is True
+
+
+def test_status_reports_authorization_agent(tmp_path: Path):
+    manager, _runner = make_manager(tmp_path)
+    pid_file = tmp_path / "state" / "bluetooth" / "bt-agent.pid"
+    pid_file.parent.mkdir(parents=True)
+    pid_file.write_text("987654", encoding="utf-8")
+
+    assert manager.status().auth_agent is True
 
 
 def test_device_name_uses_adapter_suffix(tmp_path: Path):
@@ -122,6 +136,39 @@ def test_start_network_creates_bridge_and_writes_dnsmasq_config(tmp_path: Path):
     assert "interface=br0" in conf
     assert "dhcp-range=10.42.0.2,10.42.0.50" in conf
     assert "port=0" in conf  # DHCP only; Pi OS usually owns port 53
+    assert (tmp_path / "state" / "bluetooth" / "bt-agent.pid").read_text() == "987654"
+
+
+def test_stop_network_stops_authorization_agent(tmp_path: Path):
+    manager, runner = make_manager(tmp_path)
+    pid_file = tmp_path / "state" / "bluetooth" / "bt-agent.pid"
+    pid_file.parent.mkdir(parents=True)
+    pid_file.write_text("987654", encoding="utf-8")
+
+    manager.stop_network()
+
+    assert runner.agent_stops == [987654]
+    assert not pid_file.exists()
+
+
+def test_set_device_trusted_sets_bluez_property(tmp_path: Path):
+    manager, runner = make_manager(tmp_path)
+
+    path = manager.set_device_trusted("18:1d:ea:8a:f1:0f")
+
+    assert path == "/org/bluez/hci0/dev_18_1D_EA_8A_F1_0F"
+    assert ["busctl", "--system", "set-property", "org.bluez", path,
+            "org.bluez.Device1", "Trusted", "b", "true"] in runner.commands
+    manager.set_device_trusted("18-1D-EA-8A-F1-0F", False)
+    assert ["busctl", "--system", "set-property", "org.bluez", path,
+            "org.bluez.Device1", "Trusted", "b", "false"] in runner.commands
+
+
+def test_set_device_trusted_rejects_invalid_address(tmp_path: Path):
+    manager, _runner = make_manager(tmp_path)
+
+    with pytest.raises(BluetoothError, match="invalid Bluetooth address"):
+        manager.set_device_trusted("not-a-mac")
 
 
 def test_dnsmasq_can_be_configured_for_dns(tmp_path: Path):

@@ -207,3 +207,26 @@ def test_bluetooth_network_start_command(monkeypatch, tmp_path: Path, capsys):
     assert main(["bluetooth", "network", "stop", "--root", str(root)]) == 0
     assert "Bluetooth PAN stopped" in capsys.readouterr().out
     assert calls == ["start", "stop"]
+
+
+def test_bluetooth_trust_and_untrust_commands(monkeypatch, tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+    calls = []
+
+    class FakeManager:
+        def __init__(self, config):
+            self.config = config
+
+        def set_device_trusted(self, address, trusted):
+            calls.append((address, trusted))
+            return f"/org/bluez/hci0/dev_{address.replace(':', '_')}"
+
+    monkeypatch.setattr("platypus.cli.BluetoothManager", FakeManager)
+
+    address = "18:1D:EA:8A:F1:0F"
+    assert main(["bluetooth", "trust", address, "--root", str(root)]) == 0
+    assert "trusted" in capsys.readouterr().out
+
+    assert main(["bluetooth", "untrust", address, "--root", str(root)]) == 0
+    assert "untrusted" in capsys.readouterr().out
+    assert calls == [(address, True), (address, False)]

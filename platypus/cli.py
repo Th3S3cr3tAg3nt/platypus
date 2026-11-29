@@ -144,6 +144,18 @@ def cmd_bluetooth_web(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_bluetooth_trust(args: argparse.Namespace) -> int:
+    cfg = _config_for(args)
+    trusted = bool(getattr(args, "trusted", True))
+    try:
+        path = BluetoothManager(cfg.bluetooth).set_device_trusted(args.address, trusted)
+    except BluetoothError as exc:
+        return _handle_error(exc)
+    state = "trusted" if trusted else "untrusted"
+    print(f"Bluetooth device {args.address.strip().upper()} {state} ({path})")
+    return 0
+
+
 def cmd_boot(args: argparse.Namespace) -> int:
     """Called by systemd on boot: apply the gadget and run the active mode."""
     try:
@@ -512,6 +524,20 @@ def build_parser() -> argparse.ArgumentParser:
     bluetooth_web.add_argument("--port", type=int, default=None, help="web port override")
     _add_root_argument(bluetooth_web)
     bluetooth_web.set_defaults(handler=cmd_bluetooth_web)
+
+    bluetooth_trust = bluetooth_sub.add_parser(
+        "trust", help="Trust a paired device on the Pi (BlueZ Trusted: yes)"
+    )
+    bluetooth_trust.add_argument("address", help="device MAC address (AA:BB:CC:DD:EE:FF)")
+    _add_root_argument(bluetooth_trust)
+    bluetooth_trust.set_defaults(handler=cmd_bluetooth_trust, trusted=True)
+
+    bluetooth_untrust = bluetooth_sub.add_parser(
+        "untrust", help="Remove Pi-side trust from a paired device"
+    )
+    bluetooth_untrust.add_argument("address", help="device MAC address (AA:BB:CC:DD:EE:FF)")
+    _add_root_argument(bluetooth_untrust)
+    bluetooth_untrust.set_defaults(handler=cmd_bluetooth_trust, trusted=False)
 
     return parser
 

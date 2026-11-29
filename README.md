@@ -51,10 +51,12 @@ Phase 4 adds a Bluetooth PAN and an authenticated management UI on `http://10.42
 ```bash
 platypus bluetooth status
 sudo systemctl start platypus-bluetooth.service
-# Pair with Platypus-XXXX from the phone/laptop and join its Bluetooth network
+# Pair with Platypus-XXXX from a laptop and join its Bluetooth network
+# Auth agent: running means paired clients are authorized without manual Pi-side trust
+sudo platypus bluetooth trust AA:BB:CC:DD:EE:FF  # optional fallback for reconnect issues
 ```
 
-The UI shows device status, switches the active mode, edits modes/payloads, runs payloads, and downloads loot. Change the default PIN in `config/config.yaml` before deployment. Start/stop of `platypus-bluetooth.service`, PAN bring-up/teardown, auth, pages and API were verified on Pi Zero W v1.1 (kernel 6.18). See [Bluetooth Management](docs/bluetooth-management.md).
+The UI shows device status, switches the active mode, edits modes/payloads, runs payloads, and downloads loot. Change the default PIN in `config/config.yaml` before deployment. Start/stop of `platypus-bluetooth.service`, PAN bring-up/teardown, headless service authorization, auth, pages and API were verified on Pi Zero W v1.1 (kernel 6.18). See [Bluetooth Management](docs/bluetooth-management.md).
 
 ## Documentation
 

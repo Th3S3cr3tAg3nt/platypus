@@ -10,6 +10,7 @@ without a serial cable or USB network gadget.
 | Component | Role |
 |---|---|
 | BlueZ (`hciconfig`, `bt-network`) | Adapter configuration and NAP service |
+| `bt-agent` | Headless authorization agent for paired PAN clients |
 | Linux bridge (`br0`) | Private network for Bluetooth clients |
 | `dnsmasq` | DHCP on the PAN only (DNS optional, off by default) |
 | FastAPI + Jinja2 | Management UI and JSON API |
@@ -32,6 +33,8 @@ sudo platypus bluetooth start             # PAN + web UI in the foreground
 sudo platypus bluetooth start --no-web    # PAN only
 sudo platypus bluetooth web --host 127.0.0.1 --port 8081  # web only
 sudo platypus bluetooth stop              # stop the PAN
+sudo platypus bluetooth trust AA:BB:CC:DD:EE:FF    # Pi-side trust fallback
+sudo platypus bluetooth untrust AA:BB:CC:DD:EE:FF  # remove that trust
 ```
 
 `bluetooth start` is what `platypus-bluetooth.service` runs. The bind host
@@ -54,6 +57,56 @@ change it before deployment).
 JSON endpoints are available under `/api/status`, `/api/modes`,
 `/api/payloads`, and `/api/loot`. All write operations use explicit PUT/POST
 requests and are protected by the same basic auth.
+
+## Connecting a client
+
+The Pi is the **NAP** and the client is the **PANU** client. Pairing alone does
+not create an IP link; the client must also connect to the PAN service.
+`platypus bluetooth start` launches `bt-agent -c NoInputNoOutput` with an
+automatic yes responder, so a paired client is authorized without manually
+setting `Trusted: yes` on the Pi. Check `Auth agent: running` in
+`platypus bluetooth status`. If automatic authorization is unavailable, the
+Pi-side fallback is `sudo platypus bluetooth trust <MAC>`.
+
+### Linux laptop
+
+```bash
+bluetoothctl
+agent on
+default-agent
+scan on
+pair B8:27:EB:31:AB:28      # use the address from `platypus bluetooth status`
+trust B8:27:EB:31:AB:28     # optional; helps with automatic reconnects
+scan off
+quit
+
+sudo nmcli connection add type bluetooth \
+  con-name PlatypusPAN \
+  autoconnect no \
+  bluetooth.type panu \
+  bluetooth.bdaddr B8:27:EB:31:AB:28 \
+  ipv4.method auto
+
+sudo nmcli connection up PlatypusPAN
+ip addr show bnep0          # should show a 10.42.0.x address
+```
+
+If NetworkManager is unavailable, use `sudo bt-pan client <address>` followed
+by `sudo dhclient -v bnep0`.
+
+### Windows laptop
+
+Settings → **Bluetooth & devices** → pair with `Platypus-XXXX`, then expand the
+device and choose **Join** under **Personal Area Network (PAN)** → **Access
+Point** → **Connect**. If that control is missing, try `ncpa.cpl` → **Bluetooth
+Network Connection** → **Connect to Device Network**. Support depends on the
+Bluetooth driver.
+
+### iPhone / iPad
+
+iOS cannot join an external Bluetooth PAN as a PANU client. It can pair, but it
+will not get a `10.42.0.x` address. Use a laptop for Bluetooth PAN access, or
+temporarily run `platypus bluetooth web --host <LAN-IP>` for Wi-Fi access.
 
 Mode activation changes `modes/active` for the next boot. It does **not**
 automatically reboot or tear down the current USB gadget. Running a DuckyScript
@@ -120,6 +173,9 @@ functions the active mode selected.
 ## Security Notes
 
 - The web server binds to the Bluetooth bridge by default, not `0.0.0.0`.
+- The headless `bt-agent` auto-authorizes PAN service requests from **paired**
+  devices only; it does not bypass pairing or expose the web UI. Explicit Pi-side
+  trust is still available with `platypus bluetooth trust <MAC>`.
 - Basic auth uses `hmac.compare_digest`; change the default PIN.
 - File operations are confined to `modes/`, `payloads/` and `state/loot/`;
   absolute paths and `..` traversal are rejected.
@@ -141,6 +197,11 @@ functions the active mode selected.
   `configure`/`start` now sets the BlueZ property explicitly over D-Bus and
   `platypus bluetooth status` reports that value. Restart the service if an
   older install still shows `Pairable: no`.
+- **`NAP connect request failed ... Input/output error`** — the Pi denied the
+  service authorization. Confirm `Auth agent: running` in
+  `platypus bluetooth status`; `bt-agent` comes from `bluez-tools`. If running
+  an older install manually, pair the client and run
+  `sudo platypus bluetooth trust <MAC>` on the Pi, then retry the PAN connection.
 - **`bt-network: command not found`** — install `bluez-tools`.
 - **`ip: command not found`** — install `iproute2`.
 - **Bridge address already in use** — another network is using `10.42.0.1/24`;
@@ -156,7 +217,7 @@ functions the active mode selected.
 
 Unit tests cover config merging, adapter/PAN command sequences, status parsing,
 Basic auth, mode and payload editing, path-traversal rejection, loot download,
-payload execution and CLI dispatch (108 tests total after Phase 4).
+payload execution, Bluetooth device trust and CLI dispatch (113 tests total after Phase 4).
 
 Hardware validation on the Pi Zero W v1.1 (32-bit OS Lite, kernel 6.18) confirmed:
 
@@ -171,6 +232,12 @@ sudo platypus bluetooth network stop
     -> NAP/bridge/DHCP removed, no bt-network process left behind
 sudo systemctl start platypus-bluetooth.service
     -> service active; uvicorn listening on http://10.42.0.1:8080
+platypus bluetooth status
+    -> Auth agent: running; Discoverable/Pairable: yes
+Linux laptop paired with Pi, Trusted: no on the Pi
+    -> bt-agent auto-authorized the NAP service
+sudo nmcli connection up PlatypusPAN
+    -> connected; bnep0 received a 10.42.0.x lease
 curl -u platypus:123456 http://10.42.0.1:8080/api/status  -> 200
 curl http://10.42.0.1:8080/                              -> 401
 /, /modes, /payloads, /loot, /logs                        -> 200 with auth
