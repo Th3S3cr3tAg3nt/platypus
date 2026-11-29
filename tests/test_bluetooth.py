@@ -51,6 +51,7 @@ def make_manager(tmp_path: Path, **kwargs):
         runner=runner,
         process_scan=lambda: list(runner.processes),
         sleep_fn=lambda _seconds: None,
+        rfkill_root=tmp_path / "rfkill",
     )
     return manager, runner
 
@@ -109,6 +110,52 @@ def test_stop_network_unregisters_and_deletes_bridge(tmp_path: Path):
     assert ["busctl", "--system", "call", "org.bluez", "/org/bluez/hci0",
             "org.bluez.NetworkServer1", "Unregister", "s", "nap"] in runner.commands
     assert ["ip", "link", "delete", "br0"] in runner.commands
+
+
+def _write_rfkill_device(root: Path, *, name: str, hard: str, state: str) -> Path:
+    entry = root / name
+    entry.mkdir(parents=True)
+    (entry / "type").write_text("bluetooth", encoding="utf-8")
+    (entry / "hard").write_text(hard, encoding="utf-8")
+    (entry / "state").write_text(state, encoding="utf-8")
+    return entry
+
+
+def test_soft_rfkill_block_is_cleared_and_up_is_retried(tmp_path: Path):
+    config = load_config(tmp_path).bluetooth
+    entry = _write_rfkill_device(tmp_path / "rfkill", name="rfkill0", hard="0", state="0")
+    attempts = []
+
+    def runner(argv):
+        argv = list(argv)
+        if argv[:3] == ["hciconfig", "-a", "hci0"]:
+            return subprocess.CompletedProcess(argv, 0, HCI_OUTPUT, "")
+        if argv[:3] == ["hciconfig", "hci0", "up"]:
+            attempts.append(argv)
+            if len(attempts) == 1:
+                return subprocess.CompletedProcess(argv, 5, "", "rfkill blocked")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    manager = BluetoothManager(config, runner=runner, rfkill_root=tmp_path / "rfkill")
+
+    assert manager.configure_adapter() == "Platypus-AB28"
+    assert len(attempts) == 2
+    assert entry.joinpath("state").read_text() == "1"
+
+
+def test_hard_rfkill_block_is_not_overridden(tmp_path: Path):
+    config = load_config(tmp_path).bluetooth
+    entry = _write_rfkill_device(tmp_path / "rfkill", name="rfkill0", hard="1", state="0")
+
+    def runner(argv):
+        return subprocess.CompletedProcess(list(argv), 5, "", "rfkill blocked")
+
+    manager = BluetoothManager(config, runner=runner, rfkill_root=tmp_path / "rfkill")
+
+    with pytest.raises(BluetoothError, match="rfkill blocked"):
+        manager.configure_adapter()
+    assert entry.joinpath("state").read_text() == "0"
 
 
 def test_dhcp_running_checks_the_tracked_process(tmp_path: Path):

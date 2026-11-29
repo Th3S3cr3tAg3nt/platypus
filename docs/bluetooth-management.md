@@ -123,8 +123,9 @@ functions the active mode selected.
 
 ## Troubleshooting
 
-- **`hciconfig hci0` shows DOWN** — check `rfkill`/`bluetooth.service`; the
-  manager brings the adapter up on `configure`/`start`.
+- **`hciconfig hci0` shows DOWN** — check `bluetooth.service`. The manager
+  brings the adapter up on `configure`/`start` and clears a software-only
+  rfkill block automatically; a hardware rfkill block must be removed manually.
 - **`bt-network: command not found`** — install `bluez-tools`.
 - **`ip: command not found`** — install `iproute2`.
 - **Bridge address already in use** — another network is using `10.42.0.1/24`;

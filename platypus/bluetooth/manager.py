@@ -84,11 +84,13 @@ class BluetoothManager:
         runner: Optional[CommandRunner] = None,
         process_scan: Optional[ProcessScanner] = None,
         sleep_fn: Callable[[float], None] = time.sleep,
+        rfkill_root: Optional[Path] = None,
     ) -> None:
         self.config = config
         self.runner = runner or _default_runner
         self.process_scan = process_scan or _default_process_scan
         self.sleep_fn = sleep_fn
+        self.rfkill_root = rfkill_root or Path("/sys/class/rfkill")
 
     # -- command helpers ------------------------------------------------
     def _run(self, argv: Sequence[str]) -> Any:
@@ -100,14 +102,35 @@ class BluetoothManager:
             return subprocess.CompletedProcess(list(argv), 127, "", "no result")
         return result
 
+    def _require_success(self, argv: Sequence[str], result: Any) -> Any:
+        if getattr(result, "returncode", 127) == 0:
+            return result
+        error = str(getattr(result, "stderr", "") or "").strip()
+        raise BluetoothError(
+            f"command failed ({' '.join(argv)}): {error or 'exit ' + str(result.returncode)}"
+        )
+
     def _checked(self, argv: Sequence[str]) -> Any:
-        result = self._run(argv)
-        if getattr(result, "returncode", 127) != 0:
-            error = str(getattr(result, "stderr", "") or "").strip()
-            raise BluetoothError(
-                f"command failed ({' '.join(argv)}): {error or 'exit ' + str(result.returncode)}"
-            )
-        return result
+        return self._require_success(argv, self._run(argv))
+
+    def _unblock_soft_rfkill(self) -> bool:
+        """Clear software-only Bluetooth blocks; never override a hard block."""
+
+        changed = False
+        if not self.rfkill_root.is_dir():
+            return changed
+        for entry in sorted(self.rfkill_root.glob("rfkill*")):
+            try:
+                if (entry / "type").read_text(encoding="utf-8").strip() != "bluetooth":
+                    continue
+                if (entry / "hard").read_text(encoding="utf-8").strip() != "0":
+                    continue
+                if (entry / "state").read_text(encoding="utf-8").strip() == "0":
+                    (entry / "state").write_text("1", encoding="utf-8")
+                    changed = True
+            except OSError:
+                continue
+        return changed
 
     # -- status ---------------------------------------------------------
     def status(self) -> BluetoothStatus:
@@ -197,7 +220,11 @@ class BluetoothManager:
         if not self.config.enabled:
             raise BluetoothError("Bluetooth is disabled in config")
         name = self.device_name()
-        self._checked(["hciconfig", self.config.adapter, "up"])
+        up = ["hciconfig", self.config.adapter, "up"]
+        result = self._run(up)
+        if getattr(result, "returncode", 0) != 0 and self._unblock_soft_rfkill():
+            result = self._run(up)
+        self._require_success(up, result)
         self._checked(["hciconfig", self.config.adapter, "name", name])
         if self.config.discoverable and self.config.pairable:
             scan = "piscan"
