@@ -6,6 +6,8 @@ Platypus extensions (``LED``, ``SWITCH_MODE``, ``WAIT_FOR_IP``, ``LOOT``,
 optional nested payload runner.
 """
 
+import os
+import stat
 import sys
 import time
 from dataclasses import dataclass, field
@@ -153,12 +155,27 @@ class HidKeyboard:
             if self.writer_factory is not None:
                 self._writer = self.writer_factory()
             else:
+                # O_WRONLY (never O_CREAT): a missing node must fail loudly.
+                # Historically ``open(path, 'wb')`` silently created a regular
+                # file at /dev/hidg0 and keystrokes vanished into it.
                 try:
-                    self._writer = open(self.device_path, "wb", buffering=0)
+                    fd = os.open(self.device_path, os.O_WRONLY)
                 except OSError as exc:
                     raise PayloadError(
-                        f"HID device {self.device_path} is unavailable: {exc}"
+                        f"HID device {self.device_path} is unavailable: {exc}. "
+                        "Apply a mode with a 'hid' function (e.g. "
+                        "`platypus mode apply hid_only`) before running an HID payload."
                     ) from exc
+                try:
+                    if not stat.S_ISCHR(os.fstat(fd).st_mode):
+                        raise PayloadError(
+                            f"{self.device_path} is not a character device; "
+                            "refusing to write HID reports to a regular file"
+                        )
+                    self._writer = os.fdopen(fd, "wb", buffering=0)
+                except Exception:
+                    os.close(fd)
+                    raise
         return self._writer
 
     def write_report(self, report: Sequence[int]) -> None:

@@ -36,7 +36,8 @@
     .muted { color:var(--muted); }
     .small { font-size:13px; }
     #result { min-height:24px; margin-top:12px; color:var(--accent); }
-    #result.error { color:var(--danger); }
+    #result:not(:empty) { padding:10px 12px; border:1px solid var(--line); border-radius:6px; background:#0e131a; white-space:pre-wrap; }
+    #result.error { color:var(--danger); border-color:var(--danger); }
     .warn { border-left:3px solid var(--danger); padding-left:12px; color:#ffd0d0; }
   </style>
 </head>

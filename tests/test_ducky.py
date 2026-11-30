@@ -54,6 +54,27 @@ def keyboard_and_stream(**kwargs):
     return keyboard, stream
 
 
+def test_hid_keyboard_missing_device_fails_without_creating_file(tmp_path: Path):
+    missing = tmp_path / "hidg0"
+    keyboard = HidKeyboard(device_path=str(missing))
+
+    with pytest.raises(PayloadError, match="HID device .* is unavailable"):
+        keyboard.tap(0x28)
+
+    assert not missing.exists()
+
+
+def test_hid_keyboard_rejects_regular_file(tmp_path: Path):
+    fake = tmp_path / "hidg0"
+    fake.write_bytes(b"")
+    keyboard = HidKeyboard(device_path=str(fake))
+
+    with pytest.raises(PayloadError, match="not a character device"):
+        keyboard.tap(0x28)
+
+    assert fake.read_bytes() == b""
+
+
 def test_parse_script_ignores_comments_and_preserves_string_spacing():
     commands = parse_script(
         "REM a comment\n\nSTRING Hello  world\nCTRL ALT DEL\nDELAY 10\n"

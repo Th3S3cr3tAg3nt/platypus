@@ -35,7 +35,12 @@ reported in `platypus boot` output and give the command a non-zero exit status.
 
 The interpreter writes standard 8-byte boot-keyboard reports to `/dev/hidg0`.
 The HID device is opened lazily, so scripts without keystrokes also work on
-modes that do not expose a keyboard.
+modes that do not expose a keyboard. **A keystroke payload needs a mode with a
+`hid` function applied right now** (for example `sudo platypus mode apply
+hid_only`); web mode activation only changes the next boot. The device node
+must be a character device — Platypus refuses to write to a missing path or a
+regular file and reports `HID device /dev/hidg0 is unavailable` rather than
+silently discarding keystrokes.
 
 Supported standard statements:
 

@@ -9,6 +9,16 @@ has not published a numbered release yet, so all work is tracked under
 
 ## [Unreleased]
 
+### Fixed — HID payloads
+
+- `HidKeyboard` no longer creates a regular file at `/dev/hidg0` when the HID
+  gadget is missing. It opens with `O_WRONLY` (never `O_CREAT`), requires a
+  character device, and returns an actionable `PayloadError` naming the mode to
+  apply. Previously a "successful" run silently wrote keystrokes into a regular
+  file and the connected host saw nothing.
+- Web run results are now displayed in a visible bordered block instead of easy
+  to miss inline text.
+
 ### Added — Tidy-up (post-plan)
 
 - A HID rickroll DuckyScript demo (`payloads/ducky/rickroll.txt`) that opens the
