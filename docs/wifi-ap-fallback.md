@@ -96,8 +96,26 @@ fallback decision.
   each other through the AP.
 - There is no route between `br1` and `br0`, and no NAT to upstream networks.
   This is a management plane, not an internet hotspot.
-- `wlan0` cannot be a Wi-Fi client and AP at the same time. Stop any
-  `wpa_supplicant`/NetworkManager client use of `wlan0` before starting the AP:
+- `wlan0` cannot be a Wi-Fi client and AP at the same time. On a device set up
+  with `install.sh`, the one-time way to free it is `release-wifi.sh`. It
+  disables the `wpa_supplicant` client and tells NetworkManager to leave `wlan0`
+  alone. Run it once the Bluetooth PAN works and the home network is no longer
+  needed:
+
+  ```bash
+  sudo /opt/platypus/scripts/release-wifi.sh   # home Wi-Fi drops; use the PAN (10.42.0.1)
+  sudo platypus wifi start
+  sudo platypus wifi stop
+  ```
+
+  `sudo /opt/platypus/scripts/restore-wifi.sh` gives the home network back. It
+  restores the netplan profile from `/etc/platypus/netplan-backup`, starts
+  NetworkManager and reconnects `wlan0`. Expect about 75 seconds for the
+  connection to come back, because NetworkManager runs netplan at startup. See
+  [boot-performance.md](boot-performance.md).
+
+  Without the release step, the manual way is to stop any client use of `wlan0`
+  first:
 
   ```bash
   sudo nmcli connection down <wlan0-client-profile>   # e.g. netplan-wlan0-<SSID>

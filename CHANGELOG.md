@@ -48,11 +48,17 @@ has not published a numbered release yet, so all work is tracked under
   of running it blind. A blocked staged payload stays staged. Manual `payload
   run` and the web Run button refuse missing requirements at once.
   New commands: `platypus capabilities` and `platypus payload requirements <file>`.
-- `install.sh` trims boot work on a headless device: cloud-init is disabled
-  (it was holding up `sysinit.target`), `ds=nocloud` is dropped from
-  `cmdline.txt`, netplan files are set to 0600 (NetworkManager was retrying
-  `netplan generate` for over a minute), and the vc4 KMS overlay, camera, display
-  and audio probing are turned off in `config.txt`. See `docs/boot-performance.md`.
+- `install.sh` trims boot work on a headless device: cloud-init is disabled (it
+  held up `sysinit.target`), `ds=nocloud` is dropped from `cmdline.txt`,
+  netplan is masked at boot and its YAML moved to `/etc/platypus/netplan-backup`,
+  NetworkManager and its wait-online unit are no longer started at boot, the
+  swap generator is masked (it slowed every `daemon-reload`), the package is
+  precompiled, and the vc4/camera/display/audio firmware probing is turned off.
+  Userspace boot time went from 2 min 43 s to 43 s, and the PAN and UI are up
+  about 46 s after power-on. See `docs/boot-performance.md`.
+- New `scripts/release-wifi.sh` frees `wlan0` from the home Wi-Fi client for the
+  Wi-Fi AP. `scripts/restore-wifi.sh` gives the home network back (about 75
+  seconds to reconnect). Platypus no longer joins home Wi-Fi at boot.
 - Fixed: a bare string payload in a mode (for example
   `payloads/python/hello.py`) was forced to type `ducky`. The type is now inferred
   from the extension as documented.

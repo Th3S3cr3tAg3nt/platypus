@@ -354,9 +354,40 @@ optimise_boot() {
         warn "Removed ds=nocloud from ${cmdline}."
     fi
 
-    # NetworkManager runs 'netplan generate' while netplan files are too open
-    # to read and retries for over a minute. netplan only wants 0600.
-    chmod 600 /lib/netplan/*.yaml /etc/netplan/*.yaml 2>/dev/null || true
+    # NetworkManager's netplan integration runs 'netplan generate' at boot.
+    # That takes 20-30 s on a Pi Zero and reloads systemd each time, and it
+    # is what made NetworkManager take over a minute. Platypus does not use
+    # netplan, so the generator is masked and the YAML is moved aside. The
+    # originals are kept in /etc/platypus/netplan-backup. Copy them back to
+    # restore the home Wi-Fi profile.
+    mkdir -p /etc/platypus/netplan-backup /etc/systemd/system-generators
+    ln -sfn /dev/null /etc/systemd/system-generators/netplan
+    if compgen -G "/etc/netplan/*.yaml" >/dev/null; then
+        mv /etc/netplan/*.yaml /etc/platypus/netplan-backup/
+    fi
+    if [[ -f /lib/netplan/00-network-manager-all.yaml ]]; then
+        mv /lib/netplan/00-network-manager-all.yaml /etc/platypus/netplan-backup/
+    fi
+
+    # Precompile bytecode so the first boot does not compile the package on
+    # the SD card.
+    "${INSTALL_ROOT}/venv/bin/python" -m compileall -q "${INSTALL_ROOT}/platypus" >/dev/null 2>&1 || true
+
+    # Platypus configures its own Bluetooth bridge (br0) and the Wi-Fi AP
+    # (wlan0, via hostapd), so nothing needs NetworkManager at boot. It is
+    # left installed and can still be started on demand. restore-wifi.sh
+    # re-enables it. The wlan0 rule keeps it away from the AP if it starts.
+    mkdir -p /etc/NetworkManager/conf.d
+    cat > /etc/NetworkManager/conf.d/90-platypus.conf << 'NMCONF'
+# Platypus uses wlan0 for the optional Wi-Fi AP (hostapd), so leave it alone.
+[keyfile]
+unmanaged-devices=interface-name:wlan0
+NMCONF
+    systemctl disable NetworkManager-wait-online.service NetworkManager.service >/dev/null 2>&1 || true
+
+    # rpi-swap-generator adds about 4 s to every systemd daemon-reload. Swap is
+    # unused on a Platypus device, so its generator is masked.
+    ln -sfn /dev/null /etc/systemd/system-generators/rpi-swap-generator
 
     # Headless: no KMS display, camera or audio probing on every boot.
     local config="/boot/firmware/config.txt"
