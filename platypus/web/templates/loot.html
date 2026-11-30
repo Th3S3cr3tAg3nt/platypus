@@ -13,7 +13,7 @@
         <td class="muted small">{{ file.mtime }}</td>
         <td class="actions">
           <a href="{{ url_for('loot_download', path=file.path) }}"><button>Download</button></a>
-          <button class="danger" onclick="deleteFile('loot', {{ file.path|tojson }})">Delete</button>
+          <button class="danger" onclick='deleteFile("loot", {{ file.path|tojson }})'>Delete</button>
         </td>
       </tr>
       {% else %}

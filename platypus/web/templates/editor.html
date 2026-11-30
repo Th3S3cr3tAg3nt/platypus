@@ -8,8 +8,8 @@
 <div class="panel">
   <textarea id="content" spellcheck="false">{{ content }}</textarea>
   <div class="toolbar" style="margin-top:12px">
-    <button class="primary" onclick="saveFile({{ kind|tojson }}, {{ path|tojson }})">Save</button>
-    <button class="danger" onclick="deleteFile({{ kind|tojson }}, {{ path|tojson }})">Delete</button>
+    <button class="primary" onclick='saveFile({{ kind|tojson }}, {{ path|tojson }})'>Save</button>
+    <button class="danger" onclick='deleteFile({{ kind|tojson }}, {{ path|tojson }})'>Delete</button>
     <span id="result"></span>
   </div>
 </div>

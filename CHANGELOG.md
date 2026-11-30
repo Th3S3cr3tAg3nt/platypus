@@ -26,6 +26,10 @@ has not published a numbered release yet, so all work is tracked under
   file and the connected host saw nothing.
 - Web run results are now displayed in a visible bordered block instead of easy
   to miss inline text.
+- Fixed a browser syntax error on the Payloads, Modes, editor and Loot pages.
+  `|tojson` emits double-quoted JSON, which was embedded in double-quoted HTML
+  `onclick` attributes and broke the inline handler. Those attributes now use
+  single quotes around the handler, so Run/Delete/Activate buttons work again.
 
 ### Added — Tidy-up (post-plan)
 

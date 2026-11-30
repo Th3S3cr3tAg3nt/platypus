@@ -66,6 +66,21 @@ def test_pages_render(client):
         assert "Platypus" in response.text
 
 
+def test_inline_handlers_quote_json_arguments_safely(client):
+    web, root = client
+    (root / "payloads" / "ducky" / "rickroll.txt").write_text("REM demo\n", encoding="utf-8")
+    (root / "state" / "applied_mode").write_text("hid_only\n", encoding="utf-8")
+
+    payloads = web.get("/payloads", auth=AUTH).text
+    modes = web.get("/modes", auth=AUTH).text
+    editor = web.get("/payloads/edit?path=ducky/rickroll.txt", auth=AUTH).text
+
+    assert 'onclick="runPayload(' not in payloads
+    assert 'onclick=\'runPayload("ducky/rickroll.txt")\'' in payloads
+    assert 'onclick="activateMode(' not in modes
+    assert 'onclick=\'saveFile("payload", "ducky/rickroll.txt")\'' in editor
+
+
 def test_api_status_reports_applied_mode(client):
     web, root = client
     (root / "state" / "applied_mode").write_text("hid_only\n", encoding="utf-8")

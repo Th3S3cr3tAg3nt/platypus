@@ -19,8 +19,8 @@
         <td class="muted small">{{ file.mtime }}</td>
         <td class="actions">
           <a href="/payloads/edit?path={{ file.path|urlencode }}"><button>Edit</button></a>
-          <button onclick="runPayload({{ file.path|tojson }})">Run</button>
-          <button class="danger" onclick="deleteFile('payload', {{ file.path|tojson }})">Delete</button>
+          <button onclick='runPayload({{ file.path|tojson }})'>Run</button>
+          <button class="danger" onclick='deleteFile("payload", {{ file.path|tojson }})'>Delete</button>
         </td>
       </tr>
       {% else %}

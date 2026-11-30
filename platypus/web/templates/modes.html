@@ -24,8 +24,8 @@
         <td><code>{{ mode.file }}</code></td>
         <td class="actions">
           <a href="/modes/edit?path={{ mode.file|urlencode }}"><button>Edit</button></a>
-          {% if active_mode != mode.name %}<button onclick="activateMode({{ mode.file|tojson }})">Activate</button>{% else %}<span class="muted small">active</span>{% endif %}
-          <button class="danger" onclick="deleteFile('mode', {{ mode.file|tojson }})">Delete</button>
+          {% if active_mode != mode.name %}<button onclick='activateMode({{ mode.file|tojson }})'>Activate</button>{% else %}<span class="muted small">active</span>{% endif %}
+          <button class="danger" onclick='deleteFile("mode", {{ mode.file|tojson }})'>Delete</button>
         </td>
       </tr>
       {% else %}
