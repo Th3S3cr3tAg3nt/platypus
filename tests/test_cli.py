@@ -5,7 +5,7 @@ from platypus.bluetooth import BluetoothStatus
 from platypus.cli import main
 from platypus.deps import UpdateResult
 from platypus.gadget.configfs import MemoryFS
-from platypus.modes import write_active_mode
+from platypus.modes import write_staged_mode
 from platypus.orchestrator import Orchestrator
 
 REPO_MODES = Path(__file__).resolve().parents[1] / "modes"
@@ -17,6 +17,7 @@ def make_install_root(tmp_path: Path) -> Path:
     (root / "state").mkdir()
     (root / "state" / "arming.img").write_bytes(b"\0" * 16)
     for relative in (
+        "stealth.yaml",
         "arming.yaml",
         "examples/hid_ecm.yaml",
         "examples/attack.yaml",
@@ -78,23 +79,49 @@ def test_gadget_plan_rejects_network_conflict(capsys):
     assert "multiple network functions" in capsys.readouterr().err
 
 
-def test_mode_list_active_and_set(tmp_path: Path, capsys):
+def test_mode_list_stage_and_staged(tmp_path: Path, capsys):
     root = make_install_root(tmp_path)
 
     assert main(["mode", "list", "--root", str(root)]) == 0
     output = capsys.readouterr().out
     assert "arming" in output
     assert "hid_ecm" in output
-    assert "Active: (not set)" in output
+    assert "Staged for next boot: stealth (default)" in output
+    assert str(root / "modes" / "staged") in output
 
-    assert main(["mode", "set", "arming", "--root", str(root)]) == 0
-    capsys.readouterr()
+    assert main(["mode", "stage", "arming", "--root", str(root)]) == 0
+    output = capsys.readouterr().out
+    assert "Staged mode set to 'arming'" in output
+    assert (root / "modes" / "staged").read_text().strip() == "arming"
 
-    assert main(["mode", "active", "--root", str(root)]) == 0
-    assert capsys.readouterr().out.strip() == "arming"
+    assert main(["mode", "staged", "--root", str(root)]) == 0
+    output = capsys.readouterr().out
+    assert "Staged (next boot)" in output
+    assert "Mode        : arming" in output
+    assert str(root / "modes" / "staged") in output
+    assert "Payload     : (none)" in output
+    assert str(root / "state" / "staged_payload") in output
+
+    assert main(["mode", "current", "--root", str(root)]) == 0
+    assert capsys.readouterr().out.strip() == "(none)"
 
     assert main(["mode", "list", "--root", str(root)]) == 0
-    assert "arming" in capsys.readouterr().out
+    assert "Staged for next boot: arming" in capsys.readouterr().out
+
+
+def test_mode_reset_stages_stealth_and_clears_payload(tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+    write_staged_mode(root / "modes", "arming")
+    (root / "state" / "staged_payload").write_text(
+        "payloads/ducky/example.txt\n", encoding="utf-8"
+    )
+
+    assert main(["mode", "reset", "--root", str(root)]) == 0
+    output = capsys.readouterr().out
+    assert "reset to 'stealth'" in output
+    assert "cleared" in output
+    assert (root / "modes" / "staged").read_text().strip() == "stealth"
+    assert not (root / "state" / "staged_payload").exists()
 
 
 def test_mode_show_parses_metadata(tmp_path: Path, capsys):
@@ -107,11 +134,30 @@ def test_mode_show_parses_metadata(tmp_path: Path, capsys):
     assert "Payloads    : 1" in output
 
 
-def test_boot_without_active_mode_reports_error(tmp_path: Path, capsys):
+def test_boot_defaults_to_stealth_mode(monkeypatch, tmp_path: Path, capsys):
     root = make_install_root(tmp_path)
+    monkeypatch.setattr(
+        "platypus.cli.Orchestrator",
+        lambda install_root, **kwargs: Orchestrator(
+            install_root,
+            fs=MemoryFS(udcs=["ci-udc"]),
+            udc="ci-udc",
+            **kwargs,
+        ),
+    )
+
+    assert main(["boot", "--root", str(root), "--no-payloads"]) == 0
+    output = capsys.readouterr().out
+    assert "Mode: stealth" in output
+    assert "Functions    : (none)" in output
+
+
+def test_boot_without_staged_mode_or_stealth_reports_error(tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+    (root / "modes" / "stealth.yaml").unlink()
 
     assert main(["boot", "--root", str(root)]) == 1
-    assert "no active mode" in capsys.readouterr().err
+    assert "no staged mode" in capsys.readouterr().err
 
 
 def test_payload_validate(tmp_path: Path, capsys):
@@ -180,7 +226,7 @@ def test_payload_run_python(monkeypatch, tmp_path: Path, capsys):
 
 def test_boot_no_payloads_does_not_touch_hid(monkeypatch, tmp_path: Path, capsys):
     root = make_install_root(tmp_path)
-    write_active_mode(root / "modes", "attack")
+    write_staged_mode(root / "modes", "attack")
     monkeypatch.setattr(
         "platypus.cli.Orchestrator",
         lambda install_root, **kwargs: Orchestrator(
@@ -194,7 +240,8 @@ def test_boot_no_payloads_does_not_touch_hid(monkeypatch, tmp_path: Path, capsys
     assert main(["boot", "--root", str(root), "--no-payloads"]) == 0
     output = capsys.readouterr().out
     assert "defined (not run)" in output
-    assert "switched active mode to arming" in output
+    assert "switched" not in output
+    assert (root / "modes" / "staged").read_text().strip() == "attack"
 
 
 def test_bluetooth_status_command(monkeypatch, tmp_path: Path, capsys):

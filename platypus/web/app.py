@@ -26,14 +26,16 @@ from ..gadget import GadgetManager
 from ..gadget.errors import GadgetError
 from ..log import record, tail
 from ..modes import (
+    DEFAULT_MODE_NAME,
     MODE_SUFFIXES,
     ModeError,
     list_modes,
     load_mode,
-    read_active_mode,
-    write_active_mode,
+    read_staged_mode,
+    staged_mode_or_default,
+    write_staged_mode,
 )
-from ..orchestrator import Orchestrator, read_applied_mode
+from ..orchestrator import Orchestrator, read_current_mode
 from ..paths import runtime_paths
 from ..payloads import (
     PAYLOAD_SUFFIXES,
@@ -47,6 +49,7 @@ from ..staging import (
     clear_staged_payload,
     payload_display_path,
     read_staged_payload,
+    staged_payload_file,
     write_staged_payload,
 )
 from ..wifi import WifiManager
@@ -158,11 +161,22 @@ def create_app(
             raise denied()
 
     def page(request: Request, template: str, **context: Any) -> HTMLResponse:
+        staged = read_staged_mode(modes_dir)
+        effective_staged = staged or staged_mode_or_default(modes_dir)
+        staged_reference = read_staged_payload(cfg.root)
         shared = {
             "request": request,
             "cfg": cfg,
-            "active_mode": read_active_mode(modes_dir),
-            "applied_mode": read_applied_mode(cfg.root),
+            "staged_mode": effective_staged,
+            "staged_mode_is_default": bool(effective_staged and not staged),
+            "current_mode": read_current_mode(cfg.root),
+            "staged_payload": (
+                payload_display_path(staged_reference) if staged_reference else None
+            ),
+            "staged_payload_file": (
+                str(staged_payload_file(cfg.root)) if staged_reference else None
+            ),
+            "default_mode": DEFAULT_MODE_NAME,
             "web_url": cfg.web_url(),
             "max_file_bytes": MAX_FILE_BYTES,
         }
@@ -223,13 +237,30 @@ def create_app(
             }
         except Exception as exc:
             wifi = {"error": str(exc)}
+
+        staged = read_staged_mode(modes_dir)
+        effective_staged = staged or staged_mode_or_default(modes_dir)
+        current = read_current_mode(cfg.root)
+        staged_reference = read_staged_payload(cfg.root)
+        payload = payload_display_path(staged_reference) if staged_reference else None
         return JSONResponse(
             {
                 "version": "management-1",
-                "active_mode": read_active_mode(modes_dir),
-                "applied_mode": read_applied_mode(cfg.root),
-                "staged_payload": payload_display_path(read_staged_payload(cfg.root) or "")
-                or None,
+                "staged_mode": effective_staged,
+                "staged_mode_is_default": bool(effective_staged and not staged),
+                "staged_mode_file": str(modes_dir / "staged"),
+                "current_mode": current,
+                "current_mode_file": str(
+                    runtime_paths(cfg.root).state_dir / "current_mode"
+                ),
+                "staged_payload": payload,
+                "staged_payload_file": (
+                    str(staged_payload_file(cfg.root)) if staged_reference else None
+                ),
+                "default_mode": DEFAULT_MODE_NAME,
+                # Deprecated aliases kept for older clients.
+                "active_mode": effective_staged,
+                "applied_mode": current,
                 "gadget": gadget,
                 "bluetooth": bluetooth,
                 "wifi": wifi,
@@ -240,32 +271,33 @@ def create_app(
     # -- modes ----------------------------------------------------------
     @app.get("/modes", response_class=HTMLResponse)
     async def modes_page(request: Request, _: None = Depends(require_auth)) -> HTMLResponse:
-        active_name = read_active_mode(modes_dir)
-        applied_name = read_applied_mode(cfg.root)
+        staged_name = read_staged_mode(modes_dir) or staged_mode_or_default(modes_dir)
+        current_name = read_current_mode(cfg.root)
         modes = []
         for mode in list_modes(modes_dir, install_root=cfg.root):
             modes.append(
                 {
                     "name": mode.name,
                     "description": mode.description,
-                    "usb": ", ".join(item.name for item in mode.usb.functions),
+                    "usb": ", ".join(item.name for item in mode.usb.functions)
+                    or "(none)",
                     "payloads": len(mode.payload),
                     "file": str(mode.source.relative_to(modes_dir)) if mode.source else "",
-                    "active": mode.name == active_name,
-                    "current": mode.name == applied_name,
+                    "staged": mode.name == staged_name,
+                    "current": mode.name == current_name,
                 }
             )
-        active_file = next(
-            (item["file"] for item in modes if item["name"] == active_name), ""
+        staged_file = next(
+            (item["file"] for item in modes if item["name"] == staged_name), ""
         )
         return page(
             request,
             "modes.html",
             modes=modes,
             files=_list_files(modes_dir, MODE_SUFFIXES),
-            active_mode=active_name,
-            applied_mode=applied_name,
-            active_mode_file=active_file,
+            staged_mode=staged_name,
+            staged_mode_file=staged_file,
+            current_mode=current_name,
         )
 
     @app.get("/modes/edit", response_class=HTMLResponse)
@@ -320,8 +352,9 @@ def create_app(
         audit("mode_upload", path=str(target.relative_to(modes_dir)))
         return JSONResponse({"ok": True, "path": str(target.relative_to(modes_dir))})
 
-    @app.post("/api/modes/{path:path}/activate")
-    async def mode_activate(
+    @app.post("/api/modes/{path:path}/stage")
+    @app.post("/api/modes/{path:path}/activate", include_in_schema=False)
+    async def mode_stage(
         path: str, _: None = Depends(require_auth)
     ) -> JSONResponse:
         target = _safe_relative(modes_dir, path)
@@ -331,9 +364,10 @@ def create_app(
             mode = load_mode(target, install_root=cfg.root)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        write_active_mode(modes_dir, mode.name)
-        audit("mode_activate", mode=mode.name)
-        return JSONResponse({"ok": True, "active": mode.name})
+        write_staged_mode(modes_dir, mode.name)
+        audit("mode_stage", mode=mode.name)
+        # ``active`` is a deprecated alias for older clients.
+        return JSONResponse({"ok": True, "staged": mode.name, "active": mode.name})
 
     @app.post("/api/modes/{path:path}/apply")
     async def mode_apply(
@@ -348,7 +382,10 @@ def create_app(
         except (ModeError, GadgetError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         audit("mode_apply", mode=result.mode)
-        return JSONResponse({"ok": True, "applied": result.mode})
+        # ``applied`` is a deprecated alias for older clients.
+        return JSONResponse(
+            {"ok": True, "current": result.mode, "applied": result.mode}
+        )
 
     @app.post("/api/system/reboot")
     async def system_reboot(_: None = Depends(require_auth)) -> JSONResponse:
@@ -446,7 +483,9 @@ def create_app(
         target = _safe_relative(payloads_dir, path)
         if not target.is_file():
             raise HTTPException(status_code=404, detail="payload not found")
-        context = PayloadContext(cfg.root, mode_name=read_active_mode(modes_dir) or "manual")
+        context = PayloadContext(
+            cfg.root, mode_name=read_current_mode(cfg.root) or "manual"
+        )
         result = PayloadRunner(context).run_one(
             {"type": infer_payload_type(target), "file": str(target)}
         )

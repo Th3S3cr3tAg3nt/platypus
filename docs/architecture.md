@@ -65,7 +65,8 @@ A Bash Bunny–style multi-vector USB attack and automation platform built on th
 ├── bin/                  # CLI tools, gadget helpers
 ├── lib/                  # Python packages (orchestrator, ducky, gadget)
 ├── modes/                # Human-editable mode definitions
-│   ├── active            # Current active mode (simple text file)
+│   ├── staged            # Mode selected for the next boot (plain text)
+│   ├── stealth.yaml      # Default: no USB gadget at all
 │   ├── 1.conf
 │   ├── 2.conf
 │   └── ...
@@ -75,7 +76,7 @@ A Bash Bunny–style multi-vector USB attack and automation platform built on th
 │   └── bash/
 ├── web/                  # Static assets + templates for management UI
 ├── state/                # Runtime state, loot, logs (tmpfs or persistent)
-│   ├── applied_mode      # USB gadget applied right now
+│   ├── current_mode      # USB gadget attached right now
 │   └── staged_payload    # optional payload to run once after next boot
 └── config/               # Global defaults
 ```
@@ -110,21 +111,29 @@ payload:
   - type: python
     file: payloads/python/responder_helper.py
     args: ["--interface", "usb0"]
-on_finish: switch_to arming   # or reboot, poweroff, etc.
+on_finish: none                # or switch_to <mode>, reboot, poweroff
 led: blink_purple
 ```
 
 ### Mode Lifecycle
 
-1. Current mode is stored in a single file (e.g. `modes/active` containing the mode name or path).
-2. On boot the orchestrator (`platypus boot`):
-   - Reads `active`.
+1. The **staged** mode is stored in `modes/staged` as a single mode name. A
+   fresh install stages `stealth`, whose empty function list means no USB
+   gadget is presented. The selection persists until it is explicitly changed.
+2. The **current** mode is recorded in `state/current_mode` after every apply or
+   boot, so the UI can show what is attached right now.
+3. On boot the orchestrator (`platypus boot`):
+   - Reads `modes/staged`, falling back to `stealth` when no selection exists.
    - Loads and validates the corresponding YAML/`.conf` mode.
-   - Tears down any existing gadget and builds the `platypus` composite gadget via configfs.
+   - Tears down any existing gadget and builds the `platypus` composite gadget
+     via configfs, or only tears down for a no-function stealth mode.
+   - Records `state/current_mode`.
    - Executes the payload list through the Phase 3 runtime and reports results.
-   - Applies `on_finish` (`switch_to`, recorded `reboot`/`poweroff`, etc.).
+   - Applies `on_finish` (`switch_to` updates the staged pointer; `reboot` and
+     `poweroff` are recorded, not executed).
    - Bringing up network interfaces from payload helpers is available via `WAIT_FOR_IP`.
-3. Switching modes = write new name to `active` + reboot (or `platypus mode apply` for a live gadget rebuild).  
+4. Switching modes = write a new name to `modes/staged` + reboot (or
+   `platypus mode apply` for a live gadget rebuild).  
    **Reboot is the reliable path** for clean USB re-enumeration.
 
 Modes are intentionally plain text / YAML so they can be edited by hand on any machine.
@@ -182,8 +191,8 @@ Implemented in `platypus/bluetooth` and `platypus/web`. On boot (or on demand) t
 
 ### Web UI Capabilities (Minimum Viable)
 
-- View status: active mode (next boot), applied USB mode (current gadget), Bluetooth/PAN state and Wi-Fi AP state.
-- Change the active mode for the next boot (no automatic reboot or gadget teardown).
+- View status: staged mode (next boot) with any queued payload, current USB mode, Bluetooth/PAN state and Wi-Fi AP state.
+- Change the staged mode for the next boot (no automatic reboot or gadget teardown). The choice persists until changed.
 - Apply a mode to the current USB gadget or reboot the Pi when explicitly confirmed.
 - Stage one payload to run automatically after the next boot.
 - Upload, edit and delete modes and payloads; DuckyScript and YAML are validated before save.
@@ -220,7 +229,7 @@ per-device passphrase is generated into `config/config.yaml` and shown by
 | Service                    | Responsibility                                      | Notes |
 |---------------------------|-----------------------------------------------------|-------|
 | `platypus-early.service`   | Load modules, mount payload partition if needed     | Very early |
-| `platypus-mode.service`    | Read active mode, configure gadgets, start payloads | Critical path |
+| `platypus-mode.service`    | Read staged mode, configure gadgets, start payloads | Critical path |
 | `platypus-bluetooth.service` | Bring up Bluetooth PAN + web UI (`platypus bluetooth start`) | Implemented; runs in parallel |
 | `platypus-wifi.service`      | One-shot Wi-Fi AP fallback (`platypus wifi start`)           | Installed but disabled (manual) |
 | `platypus-watchdog` (opt.) | Monitor for mode-switch requests or failed payloads | Optional |
@@ -235,7 +244,7 @@ Most conventional network services remain disabled until a mode explicitly enabl
 - Clear privilege boundaries for payloads.
 - Bluetooth PAN is isolated: `dnsmasq` binds only to `br0` and no NAT/default route is installed. The web UI binds to `0.0.0.0` so the optional AP can reach it; protect it with Basic auth and restrict `web.host` on untrusted networks.
 - The Wi-Fi AP is isolated on `br1` (`10.43.0.1/24`) with its own DHCP-only `dnsmasq` and WPA2-PSK client isolation; there is no route or NAT between `br1` and `br0`.
-- Easy “arming” mode that presents as ordinary mass storage containing documentation and the mode editor.
+- An empty “stealth” default that presents no USB device, plus an “arming” mode that presents ordinary mass storage containing documentation and the mode editor.
 - All mode and payload files remain plain text so they can be edited by mounting the SD card or via the web UI.
 
 ---
@@ -244,7 +253,7 @@ Most conventional network services remain disabled until a mode explicitly enabl
 
 - Python plugin API for new USB functions or payload types.
 - LED / status abstraction (GPIO or WS2812 on supported boards).
-- Simple physical “switch” emulation via a GPIO button **or** via the web UI (write new active mode + reboot).
+- Simple physical “switch” emulation via a GPIO button **or** via the web UI (write the new staged mode + reboot).
 - Future possibilities: Cloud C2-style callbacks, additional management transports, etc. The Wi-Fi AP fallback is implemented (see [wifi-ap-fallback.md](wifi-ap-fallback.md)).
 
 ---

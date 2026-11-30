@@ -1,8 +1,14 @@
-"""YAML mode definitions, discovery, and the ``modes/active`` pointer.
+"""YAML mode definitions, discovery, and the ``modes/staged`` pointer.
 
 A mode is a small YAML file describing a USB gadget plus the payloads that
 should run once it is applied.  Payload execution itself arrives in Phase 3;
 Phase 2 is responsible for parsing, validating, selecting and applying modes.
+
+The mode selected for the next boot is called the **staged** mode and lives in
+``modes/staged``.  The mode whose gadget is attached right now is the
+**current** mode and is recorded by the orchestrator in
+``state/current_mode``.  ``modes/active`` and ``state/applied_mode`` are read as
+legacy fallbacks so older installs keep working.
 """
 
 from dataclasses import dataclass, field
@@ -16,7 +22,9 @@ from ..gadget.manager import DEFAULT_GADGET_NAME, DEFAULT_INSTALL_ROOT, GadgetSp
 from .errors import InvalidMode, ModeNotFound
 
 MODE_SUFFIXES = (".yaml", ".yml", ".conf")
-ACTIVE_FILENAME = "active"
+STAGED_FILENAME = "staged"
+LEGACY_ACTIVE_FILENAME = "active"
+DEFAULT_MODE_NAME = "stealth"
 
 
 @dataclass
@@ -164,19 +172,64 @@ def list_modes(
     return sorted(modes, key=lambda mode: mode.name)
 
 
-def read_active_mode(modes_dir: Union[str, Path]) -> Optional[str]:
-    active = Path(modes_dir) / ACTIVE_FILENAME
-    if not active.is_file():
-        return None
-    name = active.read_text(encoding="utf-8").strip()
-    return name or None
+def read_staged_mode(modes_dir: Union[str, Path]) -> Optional[str]:
+    """Return the mode selected for the next boot.
+
+    ``modes/staged`` is canonical.  If it is absent, ``modes/active`` is read
+    so a device updated from an older Platypus release keeps its selection.
+    """
+
+    root = Path(modes_dir)
+    for filename in (STAGED_FILENAME, LEGACY_ACTIVE_FILENAME):
+        path = root / filename
+        try:
+            name = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if name:
+            return name
+    return None
 
 
-def write_active_mode(modes_dir: Union[str, Path], name: str) -> Path:
+def write_staged_mode(modes_dir: Union[str, Path], name: str) -> Path:
+    """Persist the next-boot mode in ``modes/staged``.
+
+    Any legacy ``modes/active`` file is removed so two pointers cannot
+    disagree after a migration.
+    """
+
     if not name or any(char in name for char in "\r\n"):
         raise InvalidMode("mode name must be a single non-empty line")
     root = Path(modes_dir)
     root.mkdir(parents=True, exist_ok=True)
-    active = root / ACTIVE_FILENAME
-    active.write_text(f"{name}\n", encoding="utf-8")
-    return active
+    staged = root / STAGED_FILENAME
+    staged.write_text(f"{name}\n", encoding="utf-8")
+    try:
+        (root / LEGACY_ACTIVE_FILENAME).unlink()
+    except FileNotFoundError:
+        pass
+    return staged
+
+
+def staged_mode_or_default(modes_dir: Union[str, Path]) -> Optional[str]:
+    """Return the staged mode, falling back to the stealth default.
+
+    The fallback only applies when the stealth mode actually exists, so a
+    damaged install still produces a clear "unknown mode" error instead of
+    silently pretending a mode was selected.
+    """
+
+    name = read_staged_mode(modes_dir)
+    if name:
+        return name
+    try:
+        resolve_mode_path(DEFAULT_MODE_NAME, modes_dir)
+    except ModeNotFound:
+        return None
+    return DEFAULT_MODE_NAME
+
+
+# Backwards-compatible names retained for callers written before the
+# current/staged terminology was introduced.
+read_active_mode = read_staged_mode
+write_active_mode = write_staged_mode

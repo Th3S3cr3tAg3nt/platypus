@@ -4,11 +4,18 @@
 <h2>Platypus status</h2>
 <div class="cards">
   <section class="card">
-    <h3>Active mode (next boot)</h3>
-    <p>{{ active_mode or '(not set)' }}</p>
-    <p class="muted small">Applied USB mode: <strong>{{ applied_mode or 'unknown' }}</strong></p>
-    <p class="muted small">Mode changes take effect at the next boot unless you apply one from the CLI with <code>sudo platypus mode apply &lt;name&gt;</code>.</p>
+    <h3>Staged for next boot</h3>
+    <p class="mode-name">{{ staged_mode or '(not set)' }}{% if staged_mode_is_default %} <span class="muted small">(default)</span>{% endif %}</p>
+    <p class="muted small">Queued payload:
+      {% if staged_payload %}<code>{{ staged_payload }}</code>{% else %}(none){% endif %}
+    </p>
+    <p class="muted small">This mode persists across reboots until you change it. Hand-edit <code>modes/staged</code> or delete <code>state/staged_payload</code> from another computer to change it offline.</p>
     <div class="actions"><a href="{{ url_for('modes_page') }}"><button>Manage modes</button></a></div>
+  </section>
+  <section class="card">
+    <h3>Current mode</h3>
+    <p class="mode-name">{{ current_mode or '(none)' }}</p>
+    <p class="muted small">Applied to the USB gadget right now. This can differ from the staged mode until you apply or reboot.</p>
   </section>
   <section class="card">
     <h3>USB gadget</h3>

@@ -9,10 +9,10 @@
     <code>{{ staged_payload }}</code>
     <button onclick='unstagePayload()'>Unstage</button>
   </div>
-  <p class="muted small">This payload runs automatically after the active mode's gadget is applied at boot. Only one payload can be staged.</p>
+  <p class="muted small">This payload runs automatically after the staged mode's gadget is applied at boot. Only one payload can be staged, and it is cleared after a successful run.</p>
   {% else %}
   <p><strong>No payload staged.</strong></p>
-  <p class="muted small">Stage one payload to run automatically after the active mode's gadget is applied at the next boot.</p>
+  <p class="muted small">Stage one payload to run automatically after the staged mode's gadget is applied at the next boot.</p>
   {% endif %}
 </div>
 <div class="panel">

@@ -1,6 +1,6 @@
 # USB Gadget Engine (Phase 1)
 
-The Phase 1 gadget engine builds composite USB gadgets through Linux `configfs`. It is deliberately independent of the mode loader and payload runtime: Phase 2 will call the same API when booting an active mode.
+The Phase 1 gadget engine builds composite USB gadgets through Linux `configfs`. It is deliberately independent of the mode loader and payload runtime: Phase 2 calls the same API when booting the staged mode (and tears it down for the empty stealth mode).
 
 ## Fresh install
 
@@ -219,7 +219,7 @@ Tests use `MemoryFS`, an in-memory adapter that records operations and can simul
 
 Phase 1 does **not** yet:
 
-- load `modes/active` on boot,
+- load `modes/staged` on boot,
 - run payloads,
 - start the Bluetooth web UI, or
 - enable the systemd service for real.

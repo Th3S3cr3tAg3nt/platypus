@@ -71,7 +71,10 @@ create_directories() {
     log "Creating directory structure under ${INSTALL_ROOT}..."
     mkdir -p "${INSTALL_ROOT}"/{bin,config,modes,payloads/{ducky,python,bash},state/loot,state/wifi,systemd,third_party,web}
     # Copy or link current repo content
-    rsync -a --exclude='.git' --exclude='state' "${REPO_DIR}/" "${INSTALL_ROOT}/" || {
+    # Never overwrite the persisted mode selection or queued payload on update.
+    rsync -a --exclude='.git' --exclude='state' \
+        --exclude='modes/staged' --exclude='modes/active' \
+        "${REPO_DIR}/" "${INSTALL_ROOT}/" || {
         # Fallback if rsync not available
         cp -a "${REPO_DIR}"/* "${INSTALL_ROOT}/" 2>/dev/null || true
     }
@@ -112,11 +115,29 @@ EOF
 
 setup_modes() {
     log "Setting up default mode..."
-    if [[ ! -f "${INSTALL_ROOT}/modes/active" ]]; then
-        echo "arming" > "${INSTALL_ROOT}/modes/active"
+    # Migrate the old active pointer once, then persist the staged selection
+    # across updates. A fresh install starts in the empty stealth mode.
+    if [[ -f "${INSTALL_ROOT}/modes/active" && ! -f "${INSTALL_ROOT}/modes/staged" ]]; then
+        mv "${INSTALL_ROOT}/modes/active" "${INSTALL_ROOT}/modes/staged"
+    fi
+    if [[ ! -f "${INSTALL_ROOT}/modes/staged" ]]; then
+        echo "stealth" > "${INSTALL_ROOT}/modes/staged"
     fi
 
-    # Simple example mode if none exist
+    # Empty default mode: no USB gadget, no payloads.
+    if [[ ! -f "${INSTALL_ROOT}/modes/stealth.yaml" ]]; then
+        cat > "${INSTALL_ROOT}/modes/stealth.yaml" << 'EOF'
+name: stealth
+description: Stealth default - no USB gadget and no payloads
+usb:
+  functions: []
+payload: []
+led: none
+on_finish: none
+EOF
+    fi
+
+    # Simple storage mode if none exist
     if [[ ! -f "${INSTALL_ROOT}/modes/arming.yaml" ]]; then
         cat > "${INSTALL_ROOT}/modes/arming.yaml" << 'EOF'
 name: arming

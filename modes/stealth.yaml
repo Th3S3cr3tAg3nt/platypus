@@ -1,0 +1,11 @@
+name: stealth
+description: Stealth default - no USB gadget and no payloads
+usb:
+  functions: []
+  vid: "0x1d6b"
+  pid: "0x0104"
+  manufacturer: "Platypus"
+  product: "Platypus"
+payload: []
+led: none
+on_finish: none

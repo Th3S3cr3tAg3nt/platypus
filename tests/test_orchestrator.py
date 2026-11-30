@@ -4,8 +4,13 @@ from typing import Optional
 import pytest
 
 from platypus.gadget.configfs import MemoryFS
-from platypus.modes import ModeNotFound, read_active_mode, write_active_mode
-from platypus.orchestrator import Orchestrator, read_applied_mode
+from platypus.modes import (
+    DEFAULT_MODE_NAME,
+    ModeNotFound,
+    read_staged_mode,
+    write_staged_mode,
+)
+from platypus.orchestrator import Orchestrator, read_current_mode
 from platypus.payloads import PayloadResult
 from platypus.staging import read_staged_payload, write_staged_payload
 
@@ -18,7 +23,12 @@ def root(tmp_path: Path) -> Path:
     (install_root / "modes").mkdir(parents=True)
     (install_root / "state").mkdir()
     (install_root / "state" / "arming.img").write_bytes(b"\0" * 16)
-    for relative in ("arming.yaml", "examples/hid_ecm.yaml", "examples/attack.yaml"):
+    for relative in (
+        "stealth.yaml",
+        "arming.yaml",
+        "examples/hid_ecm.yaml",
+        "examples/attack.yaml",
+    ):
         source = REPO_MODES / relative
         target = install_root / "modes" / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -43,19 +53,19 @@ class FakeRunner:
         return self.results
 
 
-def test_set_active_mode_validates_before_writing(root: Path):
+def test_set_staged_mode_validates_before_writing(root: Path):
     orchestrator = make_orchestrator(root)
 
     with pytest.raises(ModeNotFound):
-        orchestrator.set_active_mode("typo")
-    assert read_active_mode(root / "modes") is None
+        orchestrator.set_staged_mode("typo")
+    assert read_staged_mode(root / "modes") is None
 
-    path = orchestrator.set_active_mode("arming")
-    assert path == root / "modes" / "active"
-    assert orchestrator.get_active_mode_name() == "arming"
+    path = orchestrator.set_staged_mode("arming")
+    assert path == root / "modes" / "staged"
+    assert orchestrator.get_staged_mode_name() == "arming"
 
 
-def test_apply_mode_builds_gadget_without_changing_active_pointer(root: Path):
+def test_apply_mode_builds_gadget_without_changing_staged_pointer(root: Path):
     fs = MemoryFS(udcs=["ci-udc"])
     result = make_orchestrator(root, fs).apply_mode("arming")
 
@@ -65,12 +75,29 @@ def test_apply_mode_builds_gadget_without_changing_active_pointer(root: Path):
     assert result.gadget.gadget == "platypus"
     assert result.gadget.functions == ["mass_storage.usb0"]
     assert fs.is_symlink("platypus/configs/c.1/mass_storage.usb0")
-    assert read_active_mode(root / "modes") is None
-    assert read_applied_mode(root) == "arming"
+    assert read_staged_mode(root / "modes") is None
+    assert read_current_mode(root) == "arming"
+    assert (root / "state" / "current_mode").read_text().strip() == "arming"
 
 
-def test_run_applies_active_mode_and_reports_queued_payloads(root: Path):
-    write_active_mode(root / "modes", "attack")
+def test_apply_stealth_mode_detaches_usb_gadget(root: Path):
+    fs = MemoryFS(udcs=["ci-udc"])
+    orchestrator = make_orchestrator(root, fs)
+    orchestrator.apply_mode("arming")
+    assert fs.exists("platypus")
+
+    result = orchestrator.apply_mode(DEFAULT_MODE_NAME)
+
+    assert result.mode == DEFAULT_MODE_NAME
+    assert result.gadget is not None
+    assert result.gadget.active is False
+    assert result.gadget.functions == []
+    assert not fs.exists("platypus")
+    assert read_current_mode(root) == DEFAULT_MODE_NAME
+
+
+def test_run_applies_staged_mode_and_persists_it(root: Path):
+    write_staged_mode(root / "modes", "attack")
     fs = MemoryFS(udcs=["ci-udc"])
 
     result = make_orchestrator(root, fs).run()
@@ -79,17 +106,30 @@ def test_run_applies_active_mode_and_reports_queued_payloads(root: Path):
     assert result.gadget is not None
     assert sorted(result.gadget.functions) == ["ecm.usb0", "hid.usb0"]
     assert len(result.payloads) == 1
-    assert result.actions == ["switched active mode to arming"]
-    assert read_active_mode(root / "modes") == "arming"
-    assert read_applied_mode(root) == "attack"
+    assert result.actions == []
+    assert read_staged_mode(root / "modes") == "attack"
+    assert read_current_mode(root) == "attack"
 
 
-def test_run_without_active_mode_fails(root: Path):
-    with pytest.raises(ModeNotFound, match="no active mode"):
+def test_run_without_staged_mode_uses_stealth_default(root: Path):
+    result = make_orchestrator(root).run()
+
+    assert result.mode == DEFAULT_MODE_NAME
+    assert result.gadget is not None
+    assert result.gadget.active is False
+    assert read_current_mode(root) == DEFAULT_MODE_NAME
+
+
+def test_run_without_staged_mode_or_stealth_fails(tmp_path: Path):
+    root = tmp_path / "install"
+    (root / "modes").mkdir(parents=True)
+    (root / "state").mkdir()
+
+    with pytest.raises(ModeNotFound, match="no staged mode"):
         make_orchestrator(root).run()
 
 
-def test_invalid_switch_to_target_does_not_change_active_mode(root: Path):
+def test_invalid_switch_to_target_does_not_change_staged_mode(root: Path):
     mode_file = root / "modes" / "bad_switch.yaml"
     mode_file.write_text(
         "name: bad_switch\n"
@@ -98,12 +138,29 @@ def test_invalid_switch_to_target_does_not_change_active_mode(root: Path):
         "on_finish: switch_to missing_mode\n",
         encoding="utf-8",
     )
-    write_active_mode(root / "modes", "bad_switch")
+    write_staged_mode(root / "modes", "bad_switch")
 
     result = make_orchestrator(root).run()
 
     assert result.actions and result.actions[0].startswith("invalid switch_to target")
-    assert read_active_mode(root / "modes") == "bad_switch"
+    assert read_staged_mode(root / "modes") == "bad_switch"
+
+
+def test_switch_to_updates_staged_mode(root: Path):
+    mode_file = root / "modes" / "switcher.yaml"
+    mode_file.write_text(
+        "name: switcher\n"
+        "usb:\n"
+        "  functions: [hid]\n"
+        "on_finish: switch_to arming\n",
+        encoding="utf-8",
+    )
+    write_staged_mode(root / "modes", "switcher")
+
+    result = make_orchestrator(root).run()
+
+    assert result.actions == ["switched staged mode to arming"]
+    assert read_staged_mode(root / "modes") == "arming"
 
 
 def test_run_executes_payloads_and_reports_failures(root: Path):
@@ -117,7 +174,7 @@ def test_run_executes_payloads_and_reports_failures(root: Path):
         "  - payloads/python/broken.py\n",
         encoding="utf-8",
     )
-    write_active_mode(root / "modes", "with_payloads")
+    write_staged_mode(root / "modes", "with_payloads")
     runner = FakeRunner(
         [
             PayloadResult("python", "hello.py", True, output="ok"),
@@ -140,7 +197,7 @@ def test_run_can_skip_payloads(root: Path):
         "name: with_payloads\nusb:\n  functions: [hid]\npayload: [payloads/python/hello.py]\n",
         encoding="utf-8",
     )
-    write_active_mode(root / "modes", "with_payloads")
+    write_staged_mode(root / "modes", "with_payloads")
     runner = FakeRunner([])
 
     result = make_orchestrator(root, runner=runner, run_payloads=False).run()
@@ -160,12 +217,12 @@ def test_on_finish_reboot_is_recorded_but_not_executed(root: Path, tmp_path: Pat
         "on_finish: reboot\n",
         encoding="utf-8",
     )
-    write_active_mode(root / "modes", "rebooting")
+    write_staged_mode(root / "modes", "rebooting")
 
     result = make_orchestrator(root).run()
 
     assert result.actions == ["reboot requested (not executed automatically)"]
-    assert read_active_mode(root / "modes") == "rebooting"
+    assert read_staged_mode(root / "modes") == "rebooting"
 
 
 def test_run_appends_and_clears_successful_staged_payload(root: Path):
@@ -178,7 +235,7 @@ def test_run_appends_and_clears_successful_staged_payload(root: Path):
         "name: hid_only_local\nusb:\n  functions: [hid]\n",
         encoding="utf-8",
     )
-    write_active_mode(root / "modes", "hid_only_local")
+    write_staged_mode(root / "modes", "hid_only_local")
     staged = "payloads/ducky/rickroll.txt"
     write_staged_payload(root, staged)
     runner = FakeRunner([PayloadResult("ducky", staged, True)])
@@ -200,7 +257,7 @@ def test_run_keeps_staged_payload_when_it_fails(root: Path):
         "name: hid_only_local\nusb:\n  functions: [hid]\n",
         encoding="utf-8",
     )
-    write_active_mode(root / "modes", "hid_only_local")
+    write_staged_mode(root / "modes", "hid_only_local")
     staged = "payloads/ducky/rickroll.txt"
     write_staged_payload(root, staged)
     runner = FakeRunner([PayloadResult("ducky", staged, False, error="no HID")])
@@ -217,7 +274,7 @@ def test_run_without_payloads_does_not_clear_staged_payload(root: Path):
         "name: hid_only_local\nusb:\n  functions: [hid]\n",
         encoding="utf-8",
     )
-    write_active_mode(root / "modes", "hid_only_local")
+    write_staged_mode(root / "modes", "hid_only_local")
     staged = "payloads/ducky/rickroll.txt"
     write_staged_payload(root, staged)
 

@@ -13,4 +13,4 @@ payload:
   - type: ducky
     file: payloads/ducky/example.txt
 led: blink_amber
-on_finish: switch_to arming
+on_finish: none

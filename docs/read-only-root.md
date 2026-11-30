@@ -64,8 +64,8 @@ same loot and LED locations.
 - Keep `config/`, `modes/` and `payloads/` writable only by the operator. The
   web UI edits modes and payloads; a read-only `/opt/platypus` prevents those
   edits.
-- `modes/active` is a mode definition pointer, so it stays in `modes/` and must
-  remain writable for `platypus mode set` and UI activation.
+- `modes/staged` is a mode definition pointer, so it stays in `modes/` and must
+  remain writable for `platypus mode stage` and UI staging.
 - Verify with `platypus state`, then start the services and check
   `platypus bluetooth status` plus the web `/loot` and `/logs` pages.
 

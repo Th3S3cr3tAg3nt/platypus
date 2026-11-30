@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union
 
 from ..gadget.manager import DEFAULT_INSTALL_ROOT, GadgetStatus
-from ..modes import write_active_mode
+from ..modes import write_staged_mode
 from ..paths import runtime_paths
 from .errors import PayloadError
 
@@ -143,7 +143,7 @@ class PayloadContext:
     def switch_mode(self, name: str) -> Path:
         """Select a different boot mode for the next boot."""
 
-        return write_active_mode(self.install_root / "modes", name)
+        return write_staged_mode(self.install_root / "modes", name)
 
     def interfaces(self) -> Dict[str, Dict[str, Any]]:
         return self.network_fn()

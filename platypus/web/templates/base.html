@@ -100,10 +100,10 @@
       el.className = ok ? '' : 'error';
     }
 
-    async function activateMode(path) {
+    async function stageMode(path) {
       try {
-        const data = await apiRequest('/api/modes/' + pathFor(path) + '/activate');
-        showResult('Active mode set to ' + data.active + ' for next boot. Reloading…');
+        const data = await apiRequest('/api/modes/' + pathFor(path) + '/stage');
+        showResult('Staged mode set to ' + data.staged + ' for the next boot. Reloading…');
         setTimeout(() => location.reload(), 700);
       } catch (e) { showResult(e.message, false); }
     }
@@ -112,7 +112,7 @@
       if (!confirm('Apply this mode to the USB gadget now? The device will re-enumerate.')) return;
       try {
         const data = await apiRequest('/api/modes/' + pathFor(path) + '/apply');
-        showResult('Applied ' + data.applied + ' to the current USB gadget. Reloading…');
+        showResult('Applied ' + data.current + ' to the current USB gadget. Reloading…');
         setTimeout(() => location.reload(), 900);
       } catch (e) { showResult(e.message, false); }
     }

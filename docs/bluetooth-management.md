@@ -50,8 +50,8 @@ change it before deployment).
 
 | Page | Capabilities |
 |---|---|
-| Status | Active mode, USB gadget status, Bluetooth/PAN status |
-| Modes | List parsed modes, upload, edit, activate for next boot, delete |
+| Status | Staged mode + queued payload, current mode, USB gadget, Bluetooth/PAN status |
+| Modes | List parsed modes, upload, edit, stage for next boot, apply now, delete |
 | Payloads | List, upload, edit, validate, run, delete |
 | Loot | List, download, delete files captured by payloads |
 | Logs | Last 200 lines of `state/platypus.log` |
@@ -115,7 +115,7 @@ iOS cannot join an external Bluetooth PAN as a PANU client. It can pair, but it
 will not get a `10.42.0.x` address. Use a laptop for Bluetooth PAN access, or
 temporarily run `platypus bluetooth web --host <LAN-IP>` for Wi-Fi access.
 
-Mode activation changes `modes/active` for the next boot. It does **not**
+Staging a mode changes `modes/staged` for the next boot. It does **not**
 automatically reboot or tear down the current USB gadget. Running a DuckyScript
 from the UI really types into the attached USB host; validate first and use
 harmless extension-only scripts for testing.
@@ -175,7 +175,7 @@ Restart=on-failure
 
 The service can run in parallel with the USB mode orchestrator. Bluetooth PAN
 clients receive an address on `br0`; the USB gadget still presents whatever
-functions the active mode selected.
+functions the current mode applied.
 
 ## Security Notes
 

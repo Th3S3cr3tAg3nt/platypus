@@ -33,7 +33,7 @@ reported in `platypus boot` output and give the command a non-zero exit status.
 
 ## Staging a Payload for the Next Boot
 
-One payload can be staged to run automatically after the active mode's gadget is
+One payload can be staged to run automatically after the staged mode's gadget is
 applied at boot. The reference is stored in `state/staged_payload` and appended
 after the mode's own payload list, so a mode such as `hid_only` can stay
 unchanged while an ad-hoc DuckyScript file runs once after the next reboot.
@@ -42,13 +42,22 @@ unchanged while an ad-hoc DuckyScript file runs once after the next reboot.
 platypus payload stage payloads/ducky/rickroll.txt
 platypus payload staged            # print the staged reference
 platypus payload unstage           # clear it
+platypus mode staged               # staged mode, staged payload and exact files
 ```
 
 The web **Payloads** tab exposes the same Stage/Unstage controls. Staging is
 one-shot: a successful `platypus boot` clears it, while a failed run leaves it in
 place for inspection. `payload run` and `mode apply` never consume the staged
-payload. A DuckyScript payload still needs an active mode with the `hid` function
-so `/dev/hidg0` exists when the boot orchestrator reaches it.
+payload. A DuckyScript payload still needs a staged/current mode with the `hid`
+function so `/dev/hidg0` exists when the boot orchestrator reaches it.
+
+To inspect or edit staging from another computer, mount the SD card and look at:
+
+```text
+modes/staged           # one mode name; the next-boot selection
+state/staged_payload   # one root-relative payload path, or absent
+state/current_mode     # mode attached to USB right now
+```
 
 ## DuckyScript
 
@@ -81,7 +90,7 @@ Platypus extensions:
 | Extension | Example | Effect |
 |---|---|---|
 | `LED` | `LED blink_amber` | Record declarative LED state in `state/led` |
-| `SWITCH_MODE` | `SWITCH_MODE arming` | Change `modes/active` |
+| `SWITCH_MODE` | `SWITCH_MODE arming` | Change `modes/staged` |
 | `WAIT_FOR_IP` | `WAIT_FOR_IP usb0 30` | Wait for IPv4 on an interface (or any non-loopback interface) |
 | `LOOT` | `LOOT note captured text` | Write a loot file |
 | `RUN_PYTHON` | `RUN_PYTHON payloads/python/hello.py` | Run a Python payload |
@@ -101,7 +110,7 @@ Scripts run with the install root as their working directory. Environment:
 | Variable | Meaning |
 |---|---|
 | `PLATYPUS_ROOT` | Install root, normally `/opt/platypus` |
-| `PLATYPUS_MODE` | Active mode name, or `manual` for `payload run` |
+| `PLATYPUS_MODE` | Current mode name, or `manual` for `payload run` |
 | `PLATYPUS_LOOT_DIR` | Per-mode loot directory |
 | `PLATYPUS_UDC` | Bound USB device controller (empty if no gadget status) |
 | `PLATYPUS_USB_FUNCTIONS` | Comma-separated configfs function names |
@@ -126,7 +135,7 @@ context.write_loot("result.txt", "captured")
   path traversal in `name` is stripped.
 - `list_loot()` — enumerate captured files.
 - `set_led(state)` — record LED state in `state/led`.
-- `switch_mode(name)` — update the `modes/active` pointer.
+- `switch_mode(name)` — update the `modes/staged` pointer.
 - `interfaces()` — IPv4/IPv6/MAC information parsed from `ip -o addr show`.
 - `wait_for_ip(interface=None, timeout=30, interval=1)` — polling helper used
   by `WAIT_FOR_IP`.
@@ -155,7 +164,7 @@ redirected to a writable location.
 
 `platypus boot` now:
 
-1. Applies the active mode's gadget.
+1. Applies the staged mode's gadget (or detaches USB for `stealth`).
 2. Builds a `PayloadContext` with the mode name and gadget status.
 3. Runs each payload in order and prints per-payload results.
 4. Applies `on_finish` transitions.
@@ -180,8 +189,8 @@ extension-only DuckyScript examples and how to validate them.
 ## Testing
 
 The runtime is covered by unit tests for parsing, HID reports, extensions,
-context helpers, runners, failure handling, orchestrator integration and CLI
-commands (176 tests after Phase 5).
+context helpers, runners, failure handling, staged-mode integration and CLI
+commands.
 
 Hardware validation on the Pi Zero W v1.1 (kernel 6.18) confirmed:
 
@@ -190,7 +199,7 @@ platypus payload validate payloads/ducky/example.txt -> 3 commands parsed
 platypus payload run payloads/python/hello.py        -> state/loot/manual/python_hello.txt
 platypus payload run payloads/bash/hello.sh          -> state/loot/manual/bash_hello.txt
 platypus payload run /tmp/safe_ducky.txt             -> LED + LOOT extensions, no HID writes
-sudo platypus mode set loot_demo && sudo platypus boot
+sudo platypus mode stage loot_demo && sudo platypus boot
     -> HID gadget applied, 2 payloads executed, loot under state/loot/loot_demo/
 sudo systemctl restart platypus-mode.service
     -> same two payloads executed from the systemd unit

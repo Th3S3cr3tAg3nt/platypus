@@ -9,15 +9,39 @@ has not published a numbered release yet, so all work is tracked under
 
 ## [Unreleased]
 
+### Changed — Stealth default and staged/current terminology
+
+- A fresh install now stages the new empty `stealth` mode, whose
+  `usb.functions: []` detaches the USB gadget entirely so the Pi presents no
+  USB device by default. Applying a no-function mode tears the gadget down
+  instead of failing.
+- Mode selection no longer switches back automatically. The staged choice is
+  persisted in `modes/staged` (with `modes/active` read as a legacy fallback)
+  and survives reboots until it is explicitly changed. The shipped
+  `attack.yaml` example no longer uses `on_finish: switch_to arming`.
+- Terminology now matches what each value means: **staged** is the mode for the
+  next boot, **current** is the gadget attached right now. The Modes tab shows
+  both boxes, with **Apply now** and **Reboot now** moved into the Staged box,
+  and the dashboard adds a Staged box with the next-boot mode and queued
+  payload.
+- The current gadget mode is recorded in `state/current_mode`
+  (`state/applied_mode` remains a read fallback). `platypus status` prints the
+  staged mode, staged payload and current mode with the exact files to inspect
+  or edit on the SD card. New CLI helpers: `mode staged`, `mode current`,
+  `mode stage` (alias `mode set`) and `mode reset`; `mode active` remains an
+  alias for `mode staged`.
+- `install.sh --update` migrates `modes/active` to `modes/staged` once and never
+  overwrites an existing staged selection or clears the queued payload.
+
 ### Added — Management UI controls and payload staging
 
-- The Modes tab now shows **Current Mode** (the gadget attached right now) and
-  **Active Mode** (selected for next boot) side by side, with **Apply now** and
+- The Modes tab shows **Current mode** (the gadget attached right now) and
+  **Staged mode** (selected for next boot) side by side, with **Apply now** and
   **Reboot now** actions backed by `POST /api/modes/<path>/apply` and
   `POST /api/system/reboot`.
 - One payload can be staged for the next boot from the Payloads tab, from
   `platypus payload stage|staged|unstage`, or by writing
-  `state/staged_payload`. The orchestrator appends it to the active mode's
+  `state/staged_payload`. The orchestrator appends it to the staged mode's
   payload list and clears it after a successful boot run; failed runs keep it
   for inspection.
 - Payload listings now show only real payload extensions (`.txt`, `.duck`,
@@ -34,10 +58,10 @@ has not published a numbered release yet, so all work is tracked under
   descriptor. It previously declared the modifier byte as *constant*, so the
   host ignored `GUI`, `CTRL`, `ALT` and `SHIFT`. The function also advertises
   boot-interface subclass/protocol `1/1` by default.
-- CLI and web status now distinguish **Active mode (next boot)** from
-  **Applied mode (current USB gadget)**. `platypus mode apply` and boot record
-  the applied mode in state, so using `mode apply` no longer looks like the
-  wrong mode is active. The Modes tab and `/api/status` report both values.
+- CLI and web status distinguish **Staged mode (next boot)** from
+  **Current mode (USB gadget right now)**. `platypus mode apply` and boot record
+  the current mode in state, so using `mode apply` no longer looks like the
+  wrong mode is staged. The Modes tab and `/api/status` report both values.
 - `HidKeyboard` no longer creates a regular file at `/dev/hidg0` when the HID
   gadget is missing. It opens with `O_WRONLY` (never `O_CREAT`), requires a
   character device, and returns an actionable `PayloadError` naming the mode to
@@ -96,7 +120,7 @@ has not published a numbered release yet, so all work is tracked under
 ### Changed — Phase 4
 
 - The installer now enables both `platypus-mode.service` and
-  `platypus-bluetooth.service`; boot ordering applies the active mode's gadget
+  `platypus-bluetooth.service`; boot ordering applies the staged mode's gadget
   before the management plane starts.
 - Documentation gained a Phase 4 Bluetooth management guide and updated
   mode/payload validation guidance for safe hardware testing.

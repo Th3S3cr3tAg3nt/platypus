@@ -3,14 +3,16 @@ from pathlib import Path
 import pytest
 
 from platypus.modes import (
+    DEFAULT_MODE_NAME,
     InvalidMode,
     ModeNotFound,
     list_modes,
     load_mode,
     load_mode_by_name,
-    read_active_mode,
+    read_staged_mode,
     resolve_mode_path,
-    write_active_mode,
+    staged_mode_or_default,
+    write_staged_mode,
 )
 
 REPO_MODES = Path(__file__).resolve().parents[1] / "modes"
@@ -23,7 +25,12 @@ def root(tmp_path: Path) -> Path:
     (install_root / "modes").mkdir(parents=True)
     (install_root / "state").mkdir()
     (install_root / "state" / "arming.img").write_bytes(b"\0" * 16)
-    for relative in ("arming.yaml", "examples/hid_ecm.yaml", "examples/attack.yaml"):
+    for relative in (
+        "stealth.yaml",
+        "arming.yaml",
+        "examples/hid_ecm.yaml",
+        "examples/attack.yaml",
+    ):
         source = REPO_MODES / relative
         target = install_root / "modes" / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -71,18 +78,40 @@ def test_list_modes_skips_invalid_files_and_sorts(root: Path):
     assert names == sorted(names)
 
 
-def test_active_mode_pointer(root: Path):
-    assert read_active_mode(root / "modes") is None
+def test_staged_mode_pointer(root: Path):
+    assert read_staged_mode(root / "modes") is None
+    assert staged_mode_or_default(root / "modes") == DEFAULT_MODE_NAME
 
-    path = write_active_mode(root / "modes", "arming")
-    assert path == root / "modes" / "active"
-    assert read_active_mode(root / "modes") == "arming"
+    path = write_staged_mode(root / "modes", "arming")
+    assert path == root / "modes" / "staged"
+    assert read_staged_mode(root / "modes") == "arming"
 
     with pytest.raises(InvalidMode):
-        write_active_mode(root / "modes", "arming\nattack")
+        write_staged_mode(root / "modes", "arming\nattack")
+
+
+def test_legacy_active_pointer_is_read_and_migrated(root: Path):
+    legacy = root / "modes" / "active"
+    legacy.write_text("arming\n", encoding="utf-8")
+
+    assert read_staged_mode(root / "modes") == "arming"
+
+    path = write_staged_mode(root / "modes", "hid_ecm")
+    assert path == root / "modes" / "staged"
+    assert not legacy.exists()
+    assert read_staged_mode(root / "modes") == "hid_ecm"
 
 
 def test_payload_entries_are_normalized(root: Path):
     mode = load_mode(root / "modes" / "examples" / "attack.yaml", install_root=root)
     assert mode.payload == [{"type": "ducky", "file": "payloads/ducky/example.txt"}]
-    assert mode.on_finish == "switch_to arming"
+    assert mode.on_finish == "none"
+
+
+def test_stealth_mode_has_no_usb_functions(root: Path):
+    mode = load_mode(root / "modes" / "stealth.yaml", install_root=root)
+
+    assert mode.name == DEFAULT_MODE_NAME
+    assert mode.usb.functions == []
+    assert mode.payload == []
+    assert mode.on_finish == "none"

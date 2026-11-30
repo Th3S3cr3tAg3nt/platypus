@@ -57,6 +57,38 @@ def test_dashboard_does_not_leak_wifi_psk(client):
     assert "psk" not in web.get("/api/status", auth=AUTH).json()["wifi"]
 
 
+def test_dashboard_shows_staged_mode_and_queued_payload(client):
+    web, root = client
+    (root / "modes" / "stealth.yaml").write_text(
+        "name: stealth\nusb:\n  functions: []\n", encoding="utf-8"
+    )
+    (root / "modes" / "demo.yaml").write_text(VALID_MODE, encoding="utf-8")
+    (root / "modes" / "staged").write_text("demo\n", encoding="utf-8")
+    (root / "state" / "staged_payload").write_text(
+        "payloads/ducky/rickroll.txt\n", encoding="utf-8"
+    )
+
+    response = web.get("/", auth=AUTH)
+
+    assert response.status_code == 200
+    assert "Staged for next boot" in response.text
+    assert '<p class="mode-name">demo</p>' in response.text
+    assert "<code>ducky/rickroll.txt</code>" in response.text
+    assert "Current mode" in response.text
+
+
+def test_api_status_uses_stealth_default_when_nothing_is_staged(client):
+    web, root = client
+    (root / "modes" / "stealth.yaml").write_text(
+        "name: stealth\nusb:\n  functions: []\n", encoding="utf-8"
+    )
+
+    payload = web.get("/api/status", auth=AUTH).json()
+
+    assert payload["staged_mode"] == "stealth"
+    assert payload["staged_mode_is_default"] is True
+
+
 def test_pages_render(client):
     web, root = client
 
@@ -79,18 +111,30 @@ def test_inline_handlers_quote_json_arguments_safely(client):
 
     assert 'onclick="runPayload(' not in payloads
     assert 'onclick=\'runPayload("ducky/rickroll.txt")\'' in payloads
-    assert 'onclick="activateMode(' not in modes
+    assert 'onclick="stageMode(' not in modes
     assert 'onclick=\'saveFile("payload", "ducky/rickroll.txt")\'' in editor
 
 
-def test_api_status_reports_applied_mode(client):
+def test_api_status_reports_staged_and_current_modes(client):
     web, root = client
-    (root / "state" / "applied_mode").write_text("hid_only\n", encoding="utf-8")
+    (root / "state" / "current_mode").write_text("hid_only\n", encoding="utf-8")
 
     payload = web.get("/api/status", auth=AUTH).json()
 
+    assert payload["staged_mode"] is None
+    assert payload["current_mode"] == "hid_only"
+    assert payload["staged_payload"] is None
+    assert payload["default_mode"] == "stealth"
+    # Deprecated aliases remain available for older clients.
     assert payload["active_mode"] is None
     assert payload["applied_mode"] == "hid_only"
+
+
+def test_api_status_reads_legacy_applied_mode(client):
+    web, root = client
+    (root / "state" / "applied_mode").write_text("hid_only\n", encoding="utf-8")
+
+    assert web.get("/api/status", auth=AUTH).json()["current_mode"] == "hid_only"
 
 
 def test_api_status_sets_no_cache_headers(client):
@@ -103,27 +147,33 @@ def test_api_status_sets_no_cache_headers(client):
     assert response.headers["expires"] == "0"
 
 
-def test_modes_page_shows_current_and_active_mode_boxes(client):
+def test_modes_page_shows_current_and_staged_mode_boxes(client):
     web, root = client
     (root / "modes" / "demo.yaml").write_text(VALID_MODE, encoding="utf-8")
-    (root / "modes" / "active").write_text("demo\n", encoding="utf-8")
-    (root / "state" / "applied_mode").write_text("hid_only\n", encoding="utf-8")
+    (root / "modes" / "other.yaml").write_text(
+        VALID_MODE.replace("name: demo", "name: other"), encoding="utf-8"
+    )
+    (root / "modes" / "staged").write_text("demo\n", encoding="utf-8")
+    (root / "state" / "current_mode").write_text("hid_only\n", encoding="utf-8")
 
     response = web.get("/modes", auth=AUTH)
 
     assert response.status_code == 200
-    assert "Current Mode" in response.text
-    assert "Active Mode" in response.text
+    assert "Current mode" in response.text
+    assert "Staged mode" in response.text
     assert '<p class="mode-name">hid_only</p>' in response.text
     assert '<p class="mode-name">demo</p>' in response.text
+    # Apply now and Reboot now live in the staged box and act on its mode.
     assert 'onclick=\'applyMode("demo.yaml")\'' in response.text
     assert "onclick='rebootNow()'" in response.text
+    assert 'onclick=\'stageMode("other.yaml")\'' in response.text
+    assert ">Stage for next boot</button>" in response.text
 
 
-def test_mode_apply_endpoint_applies_without_changing_active(client, monkeypatch):
+def test_mode_apply_endpoint_applies_without_changing_staged(client, monkeypatch):
     web, root = client
     (root / "modes" / "demo.yaml").write_text(VALID_MODE, encoding="utf-8")
-    (root / "modes" / "active").write_text("demo\n", encoding="utf-8")
+    (root / "modes" / "staged").write_text("demo\n", encoding="utf-8")
     applied = []
 
     class FakeOrchestrator:
@@ -139,9 +189,9 @@ def test_mode_apply_endpoint_applies_without_changing_active(client, monkeypatch
     response = web.post("/api/modes/demo.yaml/apply", auth=AUTH)
 
     assert response.status_code == 200
-    assert response.json() == {"ok": True, "applied": "demo"}
+    assert response.json() == {"ok": True, "current": "demo", "applied": "demo"}
     assert applied == ["demo"]
-    assert (root / "modes" / "active").read_text().strip() == "demo"
+    assert (root / "modes" / "staged").read_text().strip() == "demo"
 
 
 def test_reboot_endpoint_schedules_a_detached_reboot(client, monkeypatch):
@@ -232,8 +282,12 @@ def test_mode_upload_validate_activate_and_delete(client):
     assert response.status_code == 200
     assert (root / "modes" / "demo.yaml").is_file()
 
-    assert web.post("/api/modes/demo.yaml/activate", auth=AUTH).json()["active"] == "demo"
-    assert (root / "modes" / "active").read_text().strip() == "demo"
+    staged = web.post("/api/modes/demo.yaml/stage", auth=AUTH)
+    assert staged.json()["staged"] == "demo"
+    assert (root / "modes" / "staged").read_text().strip() == "demo"
+    # The old route remains as a compatibility alias.
+    legacy = web.post("/api/modes/demo.yaml/activate", auth=AUTH)
+    assert legacy.json()["staged"] == "demo"
 
     assert web.get("/modes/edit?path=demo.yaml", auth=AUTH).status_code == 200
     bad = web.put("/api/modes/demo.yaml", json={"content": "name: broken\n"}, auth=AUTH)

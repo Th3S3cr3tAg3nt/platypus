@@ -38,7 +38,7 @@ The device should be able to present itself as different combinations of USB dev
 
 ```
 Management Plane     →  Bluetooth PAN + FastAPI/Flask web UI
-Orchestrator         →  Reads active mode → configures gadgets → runs payloads
+Orchestrator         →  Reads staged mode → configures gadgets → runs payloads
 USB Gadget Engine    →  configfs / libcomposite wrappers (Python)
 Payload Runtime      →  DuckyScript interpreter + Python + Bash runners
 Base                 →  Minimal Raspberry Pi OS Lite + dwc2 + Bluetooth
@@ -102,11 +102,11 @@ platypus/
 - Test modes that only present one or two functions
 
 ### Phase 2 – Mode System & Orchestrator
-> Status: complete and hardware-validated. YAML mode loading and validation, the `modes/active` pointer, `platypus mode` CLI commands, and a boot-time orchestrator are implemented in `platypus/modes` and `platypus/orchestrator.py`. The installer now enables `platypus-mode.service`, verified with `systemctl start` on Pi Zero W v1.1. Payload execution is intentionally deferred to Phase 3; `platypus boot` parses and reports queued payloads. See [mode-system.md](mode-system.md).
+> Status: complete and hardware-validated. YAML mode loading and validation, the `modes/staged` pointer, `platypus mode` CLI commands, and a boot-time orchestrator are implemented in `platypus/modes` and `platypus/orchestrator.py`. The installer now enables `platypus-mode.service`, verified with `systemctl start` on Pi Zero W v1.1. Payload execution is intentionally deferred to Phase 3; `platypus boot` parses and reports queued payloads. See [mode-system.md](mode-system.md).
 
 - YAML mode schema
-- `modes/active` mechanism with validated `mode set`
-- Boot-time orchestrator that applies the active mode's gadget
+- `modes/staged` mechanism with validated `mode stage`
+- Boot-time orchestrator that applies the staged mode's gadget
 - Simple “arming” / “storage” / “attack” example modes
 - systemd unit enabled at install time
 

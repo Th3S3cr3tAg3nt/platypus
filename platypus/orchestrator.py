@@ -1,7 +1,8 @@
-"""Mode orchestrator – selects the active mode and runs its full boot flow.
+"""Mode orchestrator – applies the staged mode and runs its full boot flow.
 
-The orchestrator applies the active mode's USB gadget, executes its payloads
-through the Phase 3 runtime, and then applies ``on_finish`` transitions.
+The orchestrator applies the staged (next-boot) mode's USB gadget, executes its
+payloads through the Phase 3 runtime, records the current mode, and then
+applies ``on_finish`` transitions.
 """
 
 from dataclasses import dataclass, field
@@ -9,29 +10,45 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 from .gadget import ConfigFS, GadgetManager, GadgetStatus
+from .gadget.manager import DEFAULT_GADGET_NAME
 from .modes import (
     Mode,
     ModeError,
     ModeNotFound,
     load_mode_by_name,
-    read_active_mode,
-    write_active_mode,
+    read_staged_mode,
+    staged_mode_or_default,
+    write_staged_mode,
 )
 from .paths import runtime_paths
 from .payloads import PayloadContext, PayloadResult, PayloadRunner
 from .staging import clear_staged_payload, read_staged_payload
 
+CURRENT_MODE_FILENAME = "current_mode"
+LEGACY_APPLIED_MODE_FILENAME = "applied_mode"
 
-def read_applied_mode(root: Union[str, Path]) -> Optional[str]:
-    """Return the mode whose gadget was last applied, or None if unknown."""
 
-    try:
-        value = (runtime_paths(root).state_dir / "applied_mode").read_text(
-            encoding="utf-8"
-        ).strip()
-    except OSError:
-        return None
-    return value or None
+def read_current_mode(root: Union[str, Path]) -> Optional[str]:
+    """Return the mode whose gadget is attached right now, or None.
+
+    ``state/current_mode`` is canonical.  ``state/applied_mode`` is read as a
+    legacy fallback for older installs.
+    """
+
+    state_dir = runtime_paths(root).state_dir
+    for filename in (CURRENT_MODE_FILENAME, LEGACY_APPLIED_MODE_FILENAME):
+        try:
+            value = (state_dir / filename).read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if value:
+            return value
+    return None
+
+
+# Backwards-compatible alias for callers written before the current/staged
+# terminology was introduced.
+read_applied_mode = read_current_mode
 
 
 @dataclass
@@ -79,38 +96,60 @@ class Orchestrator:
     ) -> None:
         self.root = Path(install_root)
         self.modes_dir = self.root / "modes"
-        self.active_file = self.modes_dir / "active"
+        self.staged_file = self.modes_dir / "staged"
         self.fs = fs
         self.udc = udc
         self.runner = runner
         self.run_payloads = run_payloads
 
     @property
-    def applied_mode_file(self) -> Path:
-        return runtime_paths(self.root).state_dir / "applied_mode"
+    def current_mode_file(self) -> Path:
+        return runtime_paths(self.root).state_dir / CURRENT_MODE_FILENAME
 
-    def _record_applied_mode(self, name: str) -> None:
+    def _record_current_mode(self, name: str) -> None:
         """Remember which mode is actually on the USB port right now."""
 
         try:
-            path = self.applied_mode_file
+            path = self.current_mode_file
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(name + "\n", encoding="utf-8")
+            # Remove the legacy pointer so the two files cannot disagree.
+            try:
+                (path.parent / LEGACY_APPLIED_MODE_FILENAME).unlink()
+            except FileNotFoundError:
+                pass
         except OSError:
             pass
 
-    def get_active_mode_name(self) -> Optional[str]:
-        return read_active_mode(self.modes_dir)
+    def get_staged_mode_name(self) -> Optional[str]:
+        return read_staged_mode(self.modes_dir)
 
-    def set_active_mode(self, name: str) -> Path:
-        """Validate that a mode exists, then point ``modes/active`` at it."""
+    def set_staged_mode(self, name: str) -> Path:
+        """Validate that a mode exists, then point ``modes/staged`` at it."""
 
         # Resolve first so a typo cannot leave the device in a broken state.
         load_mode_by_name(name, self.modes_dir, install_root=self.root)
-        return write_active_mode(self.modes_dir, name)
+        return write_staged_mode(self.modes_dir, name)
 
     def load_mode(self, name: str) -> Mode:
         return load_mode_by_name(name, self.modes_dir, install_root=self.root)
+
+    def _apply_gadget(self, mode: Mode) -> GadgetStatus:
+        """Apply a mode's USB gadget, or detach USB for an empty mode.
+
+        A mode with no functions is the deliberate "stealth" default: the
+        configfs gadget is torn down and no USB device is presented.
+        """
+
+        manager = GadgetManager(fs=self.fs, udc=self.udc, install_root=self.root)
+        if not mode.usb.functions:
+            manager.teardown(DEFAULT_GADGET_NAME)
+            return manager.status(DEFAULT_GADGET_NAME)
+        return manager.apply(mode.usb)
+
+    # Backwards-compatible aliases retained for older call sites.
+    get_active_mode_name = get_staged_mode_name
+    set_active_mode = set_staged_mode
 
     def _payloads_for_boot(self, mode: Mode) -> tuple[List[Dict[str, Any]], Optional[int]]:
         """Return the mode's payloads plus the optional staged payload.
@@ -130,23 +169,31 @@ class Orchestrator:
         return payloads, len(payloads) - 1
 
     def apply_mode(self, name: str) -> BootResult:
-        """Apply a mode's gadget without running payloads or on_finish actions."""
+        """Apply a mode's gadget without running payloads or on_finish actions.
+
+        This records the **current** mode but never changes the **staged**
+        (next-boot) selection.
+        """
 
         mode = self.load_mode(name)
-        manager = GadgetManager(fs=self.fs, udc=self.udc, install_root=self.root)
-        status = manager.apply(mode.usb)
-        self._record_applied_mode(mode.name)
+        status = self._apply_gadget(mode)
+        self._record_current_mode(mode.name)
         return BootResult(mode=mode.name, gadget=status, payloads=mode.payload)
 
     def run(self) -> BootResult:
-        name = self.get_active_mode_name()
+        name = self.get_staged_mode_name()
         if not name:
-            raise ModeNotFound(f"no active mode set ({self.active_file} is missing or empty)")
+            # Fresh or hand-edited installs fall back to the stealth mode,
+            # which presents no USB device at all.
+            name = staged_mode_or_default(self.modes_dir)
+        if not name:
+            raise ModeNotFound(
+                f"no staged mode set ({self.staged_file} is missing or empty)"
+            )
 
         mode = self.load_mode(name)
-        manager = GadgetManager(fs=self.fs, udc=self.udc, install_root=self.root)
-        status = manager.apply(mode.usb)
-        self._record_applied_mode(mode.name)
+        status = self._apply_gadget(mode)
+        self._record_current_mode(mode.name)
 
         mode_payloads, staged_index = self._payloads_for_boot(mode)
         results: List[PayloadResult] = []
@@ -169,11 +216,11 @@ class Orchestrator:
             target = on_finish.split(None, 1)[1].strip()
             try:
                 # Validate the target before changing the persistent pointer.
-                self.set_active_mode(target)
+                self.set_staged_mode(target)
             except ModeError as exc:
                 actions.append(f"invalid switch_to target {target!r}: {exc}")
             else:
-                actions.append(f"switched active mode to {target}")
+                actions.append(f"switched staged mode to {target}")
         elif on_finish.lower() in {"reboot", "poweroff"}:
             # Deliberately not executed automatically in Phase 2.
             actions.append(f"{on_finish} requested (not executed automatically)")

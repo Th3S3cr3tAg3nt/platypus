@@ -26,8 +26,14 @@ from .gadget.errors import GadgetError, InvalidSpec
 from .gadget.functions import FUNCTIONS
 from .gadget.manager import DEFAULT_GADGET_NAME, DEFAULT_INSTALL_ROOT, parse_id
 from .log import record
-from .modes import ModeError, list_modes, read_active_mode
-from .orchestrator import Orchestrator, read_applied_mode
+from .modes import (
+    DEFAULT_MODE_NAME,
+    ModeError,
+    list_modes,
+    read_staged_mode,
+    staged_mode_or_default,
+)
+from .orchestrator import Orchestrator, read_current_mode
 from .paths import runtime_paths
 from .payloads import (
     PAYLOAD_SUFFIXES,
@@ -40,7 +46,9 @@ from .payloads import (
 )
 from .staging import (
     clear_staged_payload,
+    payload_display_path,
     read_staged_payload,
+    staged_payload_file,
     write_staged_payload,
 )
 from .web.errors import WebError
@@ -60,19 +68,41 @@ def cmd_version(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _staged_mode_file(root: Path) -> Path:
+    return root / "modes" / "staged"
+
+
+def _current_mode_file(root: Path) -> Path:
+    return runtime_paths(root).state_dir / "current_mode"
+
+
+def _staged_mode_display(root: Path) -> tuple[Optional[str], bool]:
+    """Return ``(name, is_default)`` for the next-boot mode."""
+
+    staged = read_staged_mode(root / "modes")
+    if staged:
+        return staged, False
+    fallback = staged_mode_or_default(root / "modes")
+    return fallback, bool(fallback)
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     root = Path(getattr(args, "root", DEFAULT_INSTALL_ROOT))
     cfg = load_config(root)
     print("Platypus status")
     print(f"  Version       : {__version__}")
-    active = root / "modes" / "active"
-    if active.exists():
-        print(f"  Active mode   : {active.read_text(encoding='utf-8').strip()} (next boot)")
-    else:
-        print("  Active mode   : (not set)")
-    applied = read_applied_mode(root)
-    if applied:
-        print(f"  Applied mode  : {applied} (current USB gadget)")
+    staged, is_default = _staged_mode_display(root)
+    staged_label = staged or "(not set)"
+    if is_default:
+        staged_label += " (default)"
+    print(f"  Staged mode   : {staged_label} (next boot)")
+    payload = read_staged_payload(root)
+    print(
+        "  Staged payload: "
+        + (payload_display_path(payload) if payload else "(none)")
+    )
+    current = read_current_mode(root)
+    print(f"  Current mode  : {current or '(none)'} (USB gadget right now)")
     print(f"  Bluetooth UI  : {cfg.web_url() if cfg.web.enabled else 'disabled'}")
     print("USB gadget:")
     try:
@@ -255,7 +285,7 @@ def cmd_wifi_stop(args: argparse.Namespace) -> int:
 
 
 def cmd_boot(args: argparse.Namespace) -> int:
-    """Called by systemd on boot: apply the gadget and run the active mode."""
+    """Called by systemd on boot: apply the staged mode and run its payloads."""
     try:
         orchestrator = Orchestrator(
             getattr(args, "root", DEFAULT_INSTALL_ROOT),
@@ -416,32 +446,84 @@ def _add_root_argument(parser: argparse.ArgumentParser) -> None:
 
 
 def cmd_mode_list(args: argparse.Namespace) -> int:
-    root = args.root
-    modes = list_modes(Path(root) / "modes", install_root=root)
-    active = read_active_mode(Path(root) / "modes")
+    root = Path(args.root)
+    modes = list_modes(root / "modes", install_root=root)
+    staged, is_default = _staged_mode_display(root)
     print(f"Modes in {root}/modes:")
     for mode in modes:
-        marker = " *" if mode.name == active else ""
-        functions = ", ".join(request.name for request in mode.usb.functions)
+        marker = " *" if mode.name == staged else ""
+        functions = ", ".join(request.name for request in mode.usb.functions) or "(none)"
         print(f"  {mode.name:14} {functions}{marker}")
     if not modes:
         print("  (none)")
-    print(f"Active: {active or '(not set)'}")
+    label = staged or "(not set)"
+    if is_default:
+        label += " (default)"
+    print(f"Staged for next boot: {label}")
+    print(f"  Pointer: {_staged_mode_file(root)}")
     return 0
 
 
-def cmd_mode_active(args: argparse.Namespace) -> int:
-    active = read_active_mode(Path(args.root) / "modes")
-    print(active or "(not set)")
+def cmd_mode_staged(args: argparse.Namespace) -> int:
+    root = Path(args.root)
+    staged, is_default = _staged_mode_display(root)
+    payload = read_staged_payload(root)
+    current = read_current_mode(root)
+
+    print("Staged (next boot)")
+    print(f"  Mode        : {staged or '(not set)'}{' (default)' if is_default else ''}")
+    print(f"  Mode file   : {_staged_mode_file(root)}")
+    print(
+        "  Payload     : "
+        + (payload_display_path(payload) if payload else "(none)")
+    )
+    payload_file = staged_payload_file(root)
+    print(
+        f"  Payload file: {payload_file}"
+        + ("" if payload else " (absent)")
+    )
+    print("Current (USB gadget right now)")
+    print(f"  Mode        : {current or '(none)'}")
+    print(f"  State file  : {_current_mode_file(root)}")
     return 0
 
 
-def cmd_mode_set(args: argparse.Namespace) -> int:
+def cmd_mode_current(args: argparse.Namespace) -> int:
+    current = read_current_mode(Path(args.root))
+    print(current or "(none)")
+    return 0
+
+
+def cmd_mode_stage(args: argparse.Namespace) -> int:
+    root = Path(args.root)
     try:
-        path = Orchestrator(args.root).set_active_mode(args.name)
+        path = Orchestrator(root).set_staged_mode(args.name)
     except (ModeError, GadgetError, OSError) as exc:
         return _handle_error(exc)
-    print(f"Active mode set to {args.name!r} ({path}).")
+    print(f"Staged mode set to {args.name!r} for the next boot.")
+    print(f"  Mode file: {path}")
+    payload = read_staged_payload(root)
+    if payload:
+        print(
+            "  Queued payload still staged: "
+            f"{payload_display_path(payload)} ({staged_payload_file(root)})"
+        )
+    else:
+        print("  Queued payload: (none)")
+    return 0
+
+
+def cmd_mode_reset(args: argparse.Namespace) -> int:
+    """Stage the empty stealth mode and clear any queued payload."""
+
+    root = Path(args.root)
+    try:
+        path = Orchestrator(root).set_staged_mode(DEFAULT_MODE_NAME)
+    except (ModeError, GadgetError, OSError) as exc:
+        return _handle_error(exc)
+    removed = clear_staged_payload(root)
+    print(f"Staged mode reset to {DEFAULT_MODE_NAME!r} ({path}).")
+    print("Queued payload: " + ("cleared" if removed else "(none)"))
     return 0
 
 
@@ -459,7 +541,7 @@ def cmd_mode_apply(args: argparse.Namespace) -> int:
         result = Orchestrator(args.root).apply_mode(args.name)
     except (ModeError, GadgetError, OSError) as exc:
         return _handle_error(exc)
-    print(f"Mode {result.mode!r} applied:")
+    print(f"Mode {result.mode!r} is current:")
     if result.gadget is not None:
         print(result.gadget.render())
     return 0
@@ -612,21 +694,42 @@ def build_parser() -> argparse.ArgumentParser:
     _add_root_argument(mode_list)
     mode_list.set_defaults(handler=cmd_mode_list)
 
-    mode_active = mode_sub.add_parser("active", help="Show the active mode")
-    _add_root_argument(mode_active)
-    mode_active.set_defaults(handler=cmd_mode_active)
+    mode_staged = mode_sub.add_parser(
+        "staged",
+        aliases=["active"],
+        help="Show the staged mode, queued payload and pointer files",
+    )
+    _add_root_argument(mode_staged)
+    mode_staged.set_defaults(handler=cmd_mode_staged)
 
-    mode_set = mode_sub.add_parser("set", help="Set the active mode")
-    mode_set.add_argument("name", help="mode name")
-    _add_root_argument(mode_set)
-    mode_set.set_defaults(handler=cmd_mode_set)
+    mode_current = mode_sub.add_parser(
+        "current", help="Show the mode whose gadget is attached right now"
+    )
+    _add_root_argument(mode_current)
+    mode_current.set_defaults(handler=cmd_mode_current)
+
+    mode_stage = mode_sub.add_parser(
+        "stage",
+        aliases=["set"],
+        help="Stage a mode for the next boot (persists until changed)",
+    )
+    mode_stage.add_argument("name", help="mode name")
+    _add_root_argument(mode_stage)
+    mode_stage.set_defaults(handler=cmd_mode_stage)
+
+    mode_reset = mode_sub.add_parser(
+        "reset",
+        help=f"Stage the empty {DEFAULT_MODE_NAME!r} mode and clear the queued payload",
+    )
+    _add_root_argument(mode_reset)
+    mode_reset.set_defaults(handler=cmd_mode_reset)
 
     mode_show = mode_sub.add_parser("show", help="Show a parsed mode")
     mode_show.add_argument("name", help="mode name")
     _add_root_argument(mode_show)
     mode_show.set_defaults(handler=cmd_mode_show)
 
-    mode_apply = mode_sub.add_parser("apply", help="Apply a mode's gadget")
+    mode_apply = mode_sub.add_parser("apply", help="Apply a mode's gadget now")
     mode_apply.add_argument("name", help="mode name")
     _add_root_argument(mode_apply)
     mode_apply.set_defaults(handler=cmd_mode_apply)

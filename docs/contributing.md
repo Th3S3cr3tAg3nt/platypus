@@ -62,7 +62,7 @@ platypus payload validate payloads/ducky/example.txt --root .
 ```
 
 `--root .` points the CLI at the checkout instead of `/opt/platypus`. It is for
-inspection only; do not change `modes/active` in a source contribution.
+inspection only; do not change `modes/staged` in a source contribution.
 
 ---
 
@@ -131,8 +131,8 @@ untrusted wired network because the UI binds to `0.0.0.0`.
    changes. If the new mode is meant to be a shipped example, add it to the
    example table in [Mode System](mode-system.md).
 4. On hardware, activate it only on the test device with
-   `sudo platypus mode set my_demo`, then use `sudo platypus boot --no-payloads`
-   for the first pass. Do not commit a changed `modes/active` pointer.
+   `sudo platypus mode stage my_demo`, then use `sudo platypus boot --no-payloads`
+   for the first pass. Do not commit a changed `modes/staged` pointer.
 
 ---
 

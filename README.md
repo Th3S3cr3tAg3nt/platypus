@@ -33,11 +33,12 @@ sudo platypus gadget teardown
 
 `gadget check` verifies the UDC, configfs mount, kernel modules, and firmware overlay settings before you try to apply a profile. All gadget profiles can be dry-run off-device with `platypus gadget plan <profile>`.
 
-Phase 2 adds persistent modes and Phase 3 executes their payloads. After the first reboot, the `platypus-mode` service applies the active mode and runs its payloads automatically:
+Phase 2 adds persistent modes and Phase 3 executes their payloads. After the first reboot, the `platypus-mode` service applies the **staged** (next-boot) mode and runs its payloads automatically. A fresh install stages the empty `stealth` mode, so the Pi presents no USB device until you choose another mode; the selection then persists until you change it:
 
 ```bash
 platypus mode list
-sudo platypus mode set arming
+platypus mode staged               # staged mode + queued payload + file paths
+sudo platypus mode stage arming    # select for the next boot (persists)
 sudo platypus boot                 # gadget + payloads
 sudo platypus boot --no-payloads   # gadget only
 platypus payload validate payloads/ducky/example.txt
@@ -59,10 +60,11 @@ sudo systemctl start platypus-bluetooth.service
 sudo platypus bluetooth trust AA:BB:CC:DD:EE:FF  # optional fallback for reconnect issues
 ```
 
-The UI shows device status, side-by-side **Current Mode** and **Active Mode**
-boxes, switches the active mode, applies a mode immediately or reboots when
-explicitly confirmed, edits modes/payloads, runs payloads, stages one payload
-for the next boot, and downloads loot. Live status is not cached, and pages
+The UI shows device status, side-by-side **Current mode** and **Staged mode**
+boxes (with **Apply now** and **Reboot now** in the Staged box), stages a mode
+for the next boot, edits modes/payloads, runs payloads, stages one payload for
+the next boot, and downloads loot. The status page also shows the staged mode
+and queued payload so the next boot is obvious before it happens. Live status is not cached, and pages
 show a reconnect overlay with an estimated Bluetooth PAN recovery bar when the
 Pi reboots. Change the default PIN in `config/config.yaml` before deployment.
 Start/stop of `platypus-bluetooth.service`, PAN bring-up/teardown, headless
