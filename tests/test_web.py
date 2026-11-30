@@ -66,6 +66,27 @@ def test_pages_render(client):
         assert "Platypus" in response.text
 
 
+def test_api_status_reports_applied_mode(client):
+    web, root = client
+    (root / "state" / "applied_mode").write_text("hid_only\n", encoding="utf-8")
+
+    payload = web.get("/api/status", auth=AUTH).json()
+
+    assert payload["active_mode"] is None
+    assert payload["applied_mode"] == "hid_only"
+
+
+def test_modes_page_shows_applied_mode(client):
+    web, root = client
+    (root / "state" / "applied_mode").write_text("hid_only\n", encoding="utf-8")
+
+    response = web.get("/modes", auth=AUTH)
+
+    assert response.status_code == 200
+    assert "Active mode (next boot)" in response.text
+    assert "Applied USB mode (right now):</strong> hid_only" in response.text
+
+
 def test_web_records_activity_log(client):
     web, root = client
 

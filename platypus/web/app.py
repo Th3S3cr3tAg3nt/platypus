@@ -201,6 +201,7 @@ def create_app(
             {
                 "version": "management-1",
                 "active_mode": read_active_mode(modes_dir),
+                "applied_mode": read_applied_mode(cfg.root),
                 "gadget": gadget,
                 "bluetooth": bluetooth,
                 "wifi": wifi,

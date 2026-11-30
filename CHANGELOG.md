@@ -18,7 +18,7 @@ has not published a numbered release yet, so all work is tracked under
 - CLI and web status now distinguish **Active mode (next boot)** from
   **Applied mode (current USB gadget)**. `platypus mode apply` and boot record
   the applied mode in state, so using `mode apply` no longer looks like the
-  wrong mode is active.
+  wrong mode is active. The Modes tab and `/api/status` report both values.
 - `HidKeyboard` no longer creates a regular file at `/dev/hidg0` when the HID
   gadget is missing. It opens with `O_WRONLY` (never `O_CREAT`), requires a
   character device, and returns an actionable `PayloadError` naming the mode to

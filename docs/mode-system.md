@@ -87,6 +87,12 @@ sudo platypus mode apply hid_ecm   # apply a mode's gadget immediately
 sudo platypus boot                 # orchestrator entry point used by systemd
 ```
 
+`modes/active` is the mode selected for the **next boot**. The mode currently
+applied to the USB gadget is recorded separately in `state/applied_mode` and
+shown as **Applied mode** in `platypus status` and the web UI. `mode apply`
+changes only the applied gadget; `mode set` and the web UI's Activate button
+change only the next-boot pointer.
+
 All mode commands accept `--root /path/to/install` for development and tests.
 The installed wrapper defaults to `/opt/platypus` and changes directory there
 before importing, avoiding a `~/platypus` source checkout shadowing the
