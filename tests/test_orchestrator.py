@@ -1,3 +1,4 @@
+import itertools
 from pathlib import Path
 from typing import Optional
 
@@ -12,6 +13,7 @@ from platypus.modes import (
 )
 from platypus.orchestrator import Orchestrator, read_current_mode
 from platypus.payloads import PayloadResult
+from platypus.requirements import CapabilityState
 from platypus.staging import read_staged_payload, write_staged_payload
 
 REPO_MODES = Path(__file__).resolve().parents[1] / "modes"
@@ -46,11 +48,11 @@ def make_orchestrator(
 class FakeRunner:
     def __init__(self, results):
         self.results = results
-        self.calls = []
+        self.seen = []
 
-    def run_all(self, payloads):
-        self.calls.append(payloads)
-        return self.results
+    def run_one(self, payload):
+        self.seen.append(payload)
+        return self.results[len(self.seen) - 1]
 
 
 def test_set_staged_mode_validates_before_writing(root: Path):
@@ -184,7 +186,7 @@ def test_run_executes_payloads_and_reports_failures(root: Path):
 
     result = make_orchestrator(root, runner=runner, run_payloads=True).run()
 
-    assert len(runner.calls) == 1
+    assert len(runner.seen) == 2
     assert len(result.results) == 2
     assert result.has_failures is True
     assert "FAILED" in result.render()
@@ -202,7 +204,7 @@ def test_run_can_skip_payloads(root: Path):
 
     result = make_orchestrator(root, runner=runner, run_payloads=False).run()
 
-    assert runner.calls == []
+    assert runner.seen == []
     assert result.results == []
     assert result.has_failures is False
     assert "defined (not run)" in result.render()
@@ -242,7 +244,7 @@ def test_run_appends_and_clears_successful_staged_payload(root: Path):
 
     result = make_orchestrator(root, runner=runner, run_payloads=True).run()
 
-    assert runner.calls[0][-1] == {"file": staged}
+    assert runner.seen[-1] == {"file": staged}
     assert result.payloads[-1] == {"file": staged}
     assert read_staged_payload(root) is None
 
@@ -282,3 +284,116 @@ def test_run_without_payloads_does_not_clear_staged_payload(root: Path):
 
     assert result.payloads == [{"file": staged}]
     assert read_staged_payload(root) == staged
+
+
+class FakeProbe:
+    """Stands in for the hardware: only the named capabilities are ready."""
+
+    def __init__(self, ready=()):
+        self.ready = set(ready)
+
+    def check(self, name):
+        return CapabilityState(name, name in self.ready, "fake")
+
+    def check_all(self, names):
+        return [self.check(name) for name in names]
+
+
+def write_hid_mode(root: Path, name: str, payload_lines: str = "") -> None:
+    (root / "modes" / f"{name}.yaml").write_text(
+        f"name: {name}\nusb:\n  functions: [hid]\n{payload_lines}",
+        encoding="utf-8",
+    )
+
+
+def test_gadget_stage_applies_gadget_but_not_payloads_or_on_finish(root: Path):
+    (root / "modes" / "switcher.yaml").write_text(
+        "name: switcher\nusb:\n  functions: [hid]\n"
+        "payload: [payloads/python/hello.py]\non_finish: switch_to arming\n",
+        encoding="utf-8",
+    )
+    write_staged_mode(root / "modes", "switcher")
+    runner = FakeRunner([])
+
+    result = make_orchestrator(root, runner=runner, run_payloads=True).run("gadget")
+
+    assert result.gadget is not None and result.gadget.active is True
+    assert runner.seen == []
+    assert result.actions == []
+    assert read_staged_mode(root / "modes") == "switcher"
+    assert read_current_mode(root) == "switcher"
+
+
+def test_payloads_stage_runs_current_mode_not_staged(root: Path):
+    write_hid_mode(root, "current_one", "payload: [payloads/python/hello.py]\n")
+    write_hid_mode(root, "staged_two")
+    write_staged_mode(root / "modes", "staged_two")
+    (root / "state" / "current_mode").write_text("current_one\n", encoding="utf-8")
+    runner = FakeRunner([PayloadResult("python", "payloads/python/hello.py", True)])
+
+    result = make_orchestrator(root, runner=runner, run_payloads=True).run("payloads")
+
+    assert result.mode == "current_one"
+    assert runner.seen == [{"file": "payloads/python/hello.py", "requires": []}]
+    assert result.gadget is not None
+    assert read_staged_mode(root / "modes") == "staged_two"
+
+
+def test_payload_with_missing_requirement_is_blocked_and_keeps_staged_payload(root: Path):
+    (root / "payloads" / "ducky").mkdir(parents=True)
+    (root / "payloads" / "ducky" / "rickroll.txt").write_text(
+        "REM requires: hid\nSTRING hi\n", encoding="utf-8"
+    )
+    write_hid_mode(root, "no_hid_needed")
+    write_staged_mode(root / "modes", "no_hid_needed")
+    staged = "payloads/ducky/rickroll.txt"
+    write_staged_payload(root, staged)
+    runner = FakeRunner([])
+
+    result = make_orchestrator(
+        root,
+        runner=runner,
+        run_payloads=True,
+        probe=FakeProbe(),
+        sleep=lambda _: None,
+        clock=itertools.count(0, 40).__next__,
+    ).run()
+
+    assert runner.seen == []
+    assert result.has_failures is True
+    assert "missing requirement(s) hid" in result.results[-1].error
+    assert read_staged_payload(root) == staged
+
+
+def test_payload_runs_once_its_requirements_are_ready(root: Path):
+    write_hid_mode(
+        root,
+        "needs_net",
+        "payload:\n  - file: payloads/python/hello.py\n    requires: [network]\n"
+        "    requires_timeout: 0\n",
+    )
+    write_staged_mode(root / "modes", "needs_net")
+    runner = FakeRunner([PayloadResult("python", "payloads/python/hello.py", True)])
+
+    result = make_orchestrator(
+        root, runner=runner, run_payloads=True, probe=FakeProbe({"network"})
+    ).run()
+
+    assert result.has_failures is False
+    assert len(runner.seen) == 1
+
+
+def test_payloads_without_requirements_never_probe_hardware(root: Path):
+    write_hid_mode(root, "plain", "payload: [payloads/python/hello.py]\n")
+    write_staged_mode(root / "modes", "plain")
+
+    class ExplodingProbe:
+        def check_all(self, names):
+            raise AssertionError("no probe expected")
+
+    runner = FakeRunner([PayloadResult("python", "payloads/python/hello.py", True)])
+    result = make_orchestrator(
+        root, runner=runner, run_payloads=True, probe=ExplodingProbe()
+    ).run()
+
+    assert result.has_failures is False

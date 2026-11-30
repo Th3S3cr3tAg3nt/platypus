@@ -438,3 +438,54 @@ def test_wifi_commands(monkeypatch, tmp_path: Path, capsys):
         "status",
         "stop",
     ]
+
+
+def test_payload_requirements_reports_header_and_missing_hardware(tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+    (root / "payloads" / "ducky").mkdir(parents=True, exist_ok=True)
+    (root / "payloads" / "ducky" / "typing.txt").write_text(
+        "REM requires: hid\nSTRING hi\n", encoding="utf-8"
+    )
+
+    assert main(["payload", "requirements", "payloads/ducky/typing.txt", "--root", str(root)]) == 0
+    output = capsys.readouterr().out
+    assert "declared in file: hid" in output
+    assert "missing" in output and "hid" in output
+
+
+def test_payload_run_refuses_when_a_requirement_is_missing(tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+    (root / "payloads" / "ducky").mkdir(parents=True, exist_ok=True)
+    (root / "payloads" / "ducky" / "typing.txt").write_text(
+        "REM requires: hid\nSTRING hi\n", encoding="utf-8"
+    )
+
+    assert main(["payload", "run", "payloads/ducky/typing.txt", "--root", str(root)]) == 1
+    assert "missing requirement(s) hid" in capsys.readouterr().out
+
+
+def test_capabilities_lists_every_known_capability(tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+
+    assert main(["capabilities", "--root", str(root)]) == 0
+    output = capsys.readouterr().out
+    for name in ("usb-gadget", "hid", "storage", "usb-net", "network", "bluetooth", "wifi"):
+        assert name in output
+
+
+def test_boot_stage_flags_are_accepted(monkeypatch, tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+    monkeypatch.setattr(
+        "platypus.cli.Orchestrator",
+        lambda install_root, **kwargs: Orchestrator(
+            install_root,
+            fs=MemoryFS(udcs=["ci-udc"]),
+            udc="ci-udc",
+            **kwargs,
+        ),
+    )
+
+    assert main(["boot", "--stage", "gadget", "--root", str(root)]) == 0
+    assert "Mode: stealth" in capsys.readouterr().out
+    assert main(["boot", "--stage", "payloads", "--root", str(root)]) == 0
+    assert "Mode:" in capsys.readouterr().out

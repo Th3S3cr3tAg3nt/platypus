@@ -33,13 +33,21 @@ from .modes import (
     read_staged_mode,
     staged_mode_or_default,
 )
-from .orchestrator import Orchestrator, read_current_mode
+from .orchestrator import BOOT_STAGE_ALL, BOOT_STAGE_GADGET, BOOT_STAGES, Orchestrator, read_current_mode
+from .requirements import (
+    CAPABILITIES,
+    default_probe,
+    describe_missing,
+    header_requirements,
+    payload_requirements,
+)
 from .paths import runtime_paths
 from .payloads import (
     PAYLOAD_SUFFIXES,
     TYPE_ALIASES,
     PayloadContext,
     PayloadError,
+    PayloadResult,
     PayloadRunner,
     infer_payload_type,
     validate_script,
@@ -285,17 +293,52 @@ def cmd_wifi_stop(args: argparse.Namespace) -> int:
 
 
 def cmd_boot(args: argparse.Namespace) -> int:
-    """Called by systemd on boot: apply the staged mode and run its payloads."""
+    """Called by systemd: apply the staged gadget, then run payloads (separate unit)."""
+    stage = BOOT_STAGE_GADGET if getattr(args, "no_payloads", False) else args.stage
     try:
-        orchestrator = Orchestrator(
-            getattr(args, "root", DEFAULT_INSTALL_ROOT),
-            run_payloads=not getattr(args, "no_payloads", False),
-        )
-        result = orchestrator.run()
+        orchestrator = Orchestrator(getattr(args, "root", DEFAULT_INSTALL_ROOT))
+        result = orchestrator.run(stage)
     except (ModeError, GadgetError, PayloadError, OSError) as exc:
         return _handle_error(exc)
     print(result.render())
     return 1 if result.has_failures else 0
+
+
+def cmd_capabilities(args: argparse.Namespace) -> int:
+    root = Path(args.root)
+    probe = default_probe(root)
+    print("Capabilities (what payloads can rely on right now)")
+    for name in sorted(CAPABILITIES):
+        state = probe.check(name)
+        status = "ready  " if state.ready else "missing"
+        print(f"  {status} {name:11} {state.detail}")
+    return 0
+
+
+def cmd_payload_requirements(args: argparse.Namespace) -> int:
+    root = Path(args.root)
+    path = Path(args.file).expanduser()
+    if not path.is_absolute():
+        path = root / path
+    if not path.is_file():
+        return _handle_error(PayloadError(f"payload file does not exist: {path}"))
+    try:
+        entry = {"file": str(path)}
+        header = header_requirements(path)
+        names = payload_requirements(entry, root)
+    except ValueError as exc:
+        return _handle_error(PayloadError(str(exc)))
+    print(f"Requirements for {path}")
+    if not names:
+        print("  (none declared; add a 'REM requires: hid' or '# requires: network' line)")
+        return 0
+    print(f"  declared in file: {', '.join(header) or '(none)'}")
+    probe = default_probe(root)
+    for name in names:
+        state = probe.check(name)
+        status = "ready  " if state.ready else "missing"
+        print(f"  {status} {name:11} {state.detail}")
+    return 0
 
 
 def _add_spec_arguments(parser: argparse.ArgumentParser) -> None:
@@ -573,7 +616,17 @@ def cmd_payload_run(args: argparse.Namespace) -> int:
     if getattr(args, "device", None):
         payload["device"] = args.device
     context = PayloadContext(args.root, mode_name=getattr(args, "mode", None) or "manual")
-    result = PayloadRunner(context).run_one(payload)
+    try:
+        names = payload_requirements(payload, args.root)
+    except ValueError as exc:
+        return _handle_error(PayloadError(str(exc)))
+    missing = [state for state in default_probe(args.root).check_all(names) if not state.ready]
+    if missing:
+        result = PayloadResult(
+            payload_type, args.file, False, error=describe_missing(missing, 0)
+        )
+    else:
+        result = PayloadRunner(context).run_one(payload)
     print(result.render())
     return 0 if result.ok else 1
 
@@ -641,9 +694,16 @@ def build_parser() -> argparse.ArgumentParser:
     boot = sub.add_parser("boot", help="Boot-time orchestrator (used by systemd)")
     _add_root_argument(boot)
     boot.add_argument(
+        "--stage",
+        choices=BOOT_STAGES,
+        default=BOOT_STAGE_ALL,
+        help="gadget: apply the staged USB gadget only; payloads: run the current "
+        "mode's payloads and on_finish; all: both (default)",
+    )
+    boot.add_argument(
         "--no-payloads",
         action="store_true",
-        help="apply the gadget without running payloads",
+        help="apply the gadget without running payloads (same as --stage gadget)",
     )
 
     state = sub.add_parser("state", help="Inspect runtime write paths")
@@ -742,6 +802,19 @@ def build_parser() -> argparse.ArgumentParser:
     payload_validate.add_argument("--type", choices=sorted(set(TYPE_ALIASES.values())), default=None)
     _add_root_argument(payload_validate)
     payload_validate.set_defaults(handler=cmd_payload_validate)
+
+    payload_requirements_parser = payload_sub.add_parser(
+        "requirements", help="Show what a payload needs and whether it is ready now"
+    )
+    payload_requirements_parser.add_argument("file", help="payload path (absolute or relative to --root)")
+    _add_root_argument(payload_requirements_parser)
+    payload_requirements_parser.set_defaults(handler=cmd_payload_requirements)
+
+    capabilities = sub.add_parser(
+        "capabilities", help="Show which hardware capabilities are ready now"
+    )
+    _add_root_argument(capabilities)
+    capabilities.set_defaults(handler=cmd_capabilities)
 
     payload_run = payload_sub.add_parser("run", help="Run a single payload")
     payload_run.add_argument("file", help="payload path (absolute or relative to --root)")
@@ -857,7 +930,7 @@ def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         return cmd_status(args)
     if args.command == "boot":
         return cmd_boot(args)
-    if args.command in {"gadget", "mode", "payload", "bluetooth", "wifi", "state", "update"}:
+    if args.command in {"gadget", "mode", "payload", "bluetooth", "wifi", "state", "update", "capabilities"}:
         handler: Any = getattr(args, "handler", None)
         if handler is None:
             parser.parse_args([args.command, "--help"])

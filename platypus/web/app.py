@@ -36,11 +36,18 @@ from ..modes import (
     write_staged_mode,
 )
 from ..orchestrator import Orchestrator, read_current_mode
+from ..requirements import (
+    RequirementError,
+    default_probe,
+    describe_missing,
+    payload_requirements,
+)
 from ..paths import runtime_paths
 from ..payloads import (
     PAYLOAD_SUFFIXES,
     PayloadContext,
     PayloadError,
+    PayloadResult,
     PayloadRunner,
     infer_payload_type,
     validate_script,
@@ -486,9 +493,24 @@ def create_app(
         context = PayloadContext(
             cfg.root, mode_name=read_current_mode(cfg.root) or "manual"
         )
-        result = PayloadRunner(context).run_one(
-            {"type": infer_payload_type(target), "file": str(target)}
-        )
+        entry = {"type": infer_payload_type(target), "file": str(target)}
+        try:
+            names = payload_requirements(entry, cfg.root)
+        except RequirementError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        missing = [
+            state for state in default_probe(cfg.root).check_all(names) if not state.ready
+        ]
+        if missing:
+            # Manual runs do not wait: the operator sees what is missing right away.
+            result = PayloadResult(
+                entry["type"],
+                entry["file"],
+                False,
+                error=describe_missing(missing, 0),
+            )
+        else:
+            result = PayloadRunner(context).run_one(entry)
         audit("payload_run", path=path, ok=result.ok)
         return JSONResponse(asdict(result))
 

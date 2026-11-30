@@ -5,9 +5,10 @@ payloads through the Phase 3 runtime, records the current mode, and then
 applies ``on_finish`` transitions.
 """
 
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from .gadget import ConfigFS, GadgetManager, GadgetStatus
 from .gadget.manager import DEFAULT_GADGET_NAME
@@ -21,10 +22,22 @@ from .modes import (
     write_staged_mode,
 )
 from .paths import runtime_paths
+from .requirements import (
+    CapabilityProbe,
+    RequirementError,
+    describe_missing,
+    payload_requirements,
+    requires_timeout,
+    wait_for_capabilities,
+)
 from .payloads import PayloadContext, PayloadResult, PayloadRunner
 from .staging import clear_staged_payload, read_staged_payload
 
 CURRENT_MODE_FILENAME = "current_mode"
+BOOT_STAGE_ALL = "all"
+BOOT_STAGE_GADGET = "gadget"
+BOOT_STAGE_PAYLOADS = "payloads"
+BOOT_STAGES = (BOOT_STAGE_ALL, BOOT_STAGE_GADGET, BOOT_STAGE_PAYLOADS)
 LEGACY_APPLIED_MODE_FILENAME = "applied_mode"
 
 
@@ -93,6 +106,9 @@ class Orchestrator:
         udc: Optional[str] = None,
         runner: Optional[PayloadRunner] = None,
         run_payloads: bool = True,
+        probe: Optional[CapabilityProbe] = None,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.root = Path(install_root)
         self.modes_dir = self.root / "modes"
@@ -101,6 +117,9 @@ class Orchestrator:
         self.udc = udc
         self.runner = runner
         self.run_payloads = run_payloads
+        self.probe = probe or CapabilityProbe(gadget_status=self._gadget_status)
+        self._sleep = sleep
+        self._clock = clock
 
     @property
     def current_mode_file(self) -> Path:
@@ -180,7 +199,12 @@ class Orchestrator:
         self._record_current_mode(mode.name)
         return BootResult(mode=mode.name, gadget=status, payloads=mode.payload)
 
-    def run(self) -> BootResult:
+    def _gadget_status(self) -> GadgetStatus:
+        return GadgetManager(fs=self.fs, udc=self.udc, install_root=self.root).status()
+
+    def _apply_staged_mode(self) -> Tuple[Mode, GadgetStatus]:
+        """Apply the staged mode's gadget and record it as the current mode."""
+
         name = self.get_staged_mode_name()
         if not name:
             # Fresh or hand-edited installs fall back to the stealth mode,
@@ -194,19 +218,89 @@ class Orchestrator:
         mode = self.load_mode(name)
         status = self._apply_gadget(mode)
         self._record_current_mode(mode.name)
+        return mode, status
+
+    def _current_mode_for_payloads(self) -> Mode:
+        """The mode whose gadget is attached, so payloads match the USB device."""
+
+        name = read_current_mode(self.root) or staged_mode_or_default(self.modes_dir)
+        if not name:
+            raise ModeNotFound(
+                f"no current or staged mode ({self.staged_file} is missing or empty)"
+            )
+        return self.load_mode(name)
+
+    def run(self, stage: str = BOOT_STAGE_ALL) -> BootResult:
+        """Run the boot flow, or one half of it.
+
+        ``gadget`` applies the staged mode's USB gadget only, so the USB device
+        and the management plane come up without waiting for payloads.
+        ``payloads`` runs the current mode's payloads (plus the staged payload)
+        and then applies ``on_finish``.  ``all`` does both in order.
+        """
+
+        if stage not in BOOT_STAGES:
+            raise ValueError(f"unknown boot stage {stage!r}")
+
+        if stage == BOOT_STAGE_PAYLOADS:
+            mode = self._current_mode_for_payloads()
+            status = self._gadget_status()
+        else:
+            mode, status = self._apply_staged_mode()
+            if stage == BOOT_STAGE_GADGET:
+                return BootResult(mode=mode.name, gadget=status, payloads=mode.payload)
 
         mode_payloads, staged_index = self._payloads_for_boot(mode)
         results: List[PayloadResult] = []
         if self.run_payloads and mode_payloads:
-            runner = self.runner or PayloadRunner(
-                PayloadContext(self.root, mode_name=mode.name, gadget=status)
+            results = self._run_payloads(mode, status, mode_payloads, staged_index)
+
+        return BootResult(
+            mode=mode.name,
+            gadget=status,
+            payloads=mode_payloads,
+            results=results,
+            actions=self._finish(mode),
+        )
+
+    def _run_payloads(
+        self,
+        mode: Mode,
+        status: GadgetStatus,
+        payloads: List[Dict[str, Any]],
+        staged_index: Optional[int],
+    ) -> List[PayloadResult]:
+        runner = self.runner or PayloadRunner(
+            PayloadContext(self.root, mode_name=mode.name, gadget=status)
+        )
+        results = [self._run_one_payload(runner, entry) for entry in payloads]
+        # A staged payload is one-shot: clear it after a successful boot run,
+        # but keep it if it failed (or was blocked) so the operator can inspect it.
+        if staged_index is not None and staged_index < len(results):
+            if results[staged_index].ok:
+                clear_staged_payload(self.root)
+        return results
+
+    def _run_one_payload(self, runner: PayloadRunner, entry: Dict[str, Any]) -> PayloadResult:
+        payload_type = str(entry.get("type", "unknown"))
+        filename = str(entry.get("file", "<unknown>"))
+        try:
+            names = payload_requirements(entry, self.root)
+            timeout = requires_timeout(entry)
+        except RequirementError as exc:
+            return PayloadResult(payload_type, filename, False, error=str(exc))
+
+        if names:
+            missing = wait_for_capabilities(
+                names, self.probe, timeout, sleep=self._sleep, clock=self._clock
             )
-            results = runner.run_all(mode_payloads)
-            # A staged payload is one-shot: clear it after a successful boot
-            # run, but keep it if it failed so the operator can inspect it.
-            if staged_index is not None and staged_index < len(results):
-                if results[staged_index].ok:
-                    clear_staged_payload(self.root)
+            if missing:
+                error = describe_missing(missing, timeout)
+                return PayloadResult(payload_type, filename, False, error=error)
+        return runner.run_one(entry)
+
+    def _finish(self, mode: Mode) -> List[str]:
+        """Apply ``on_finish``.  Only ``switch_to`` changes persistent state."""
 
         actions: List[str] = []
         on_finish = mode.on_finish.strip()
@@ -222,15 +316,8 @@ class Orchestrator:
             else:
                 actions.append(f"switched staged mode to {target}")
         elif on_finish.lower() in {"reboot", "poweroff"}:
-            # Deliberately not executed automatically in Phase 2.
+            # Deliberately not executed automatically.
             actions.append(f"{on_finish} requested (not executed automatically)")
         else:
             actions.append(f"unknown on_finish action: {on_finish!r}")
-
-        return BootResult(
-            mode=mode.name,
-            gadget=status,
-            payloads=mode_payloads,
-            results=results,
-            actions=actions,
-        )
+        return actions

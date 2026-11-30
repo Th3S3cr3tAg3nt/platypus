@@ -1,6 +1,7 @@
 REM Demo: classic HID rickroll. This TYPES into the connected host.
 REM Never run this against a real machine; use it only on a test host you own.
 REM Validate syntax with: platypus payload validate payloads/ducky/rickroll.txt
+REM requires: hid
 DELAY 2000
 LED steady_blue
 GUI r

@@ -47,7 +47,7 @@ on_finish: none
 | `description` | no | Human-readable description. |
 | `usb` | yes | Gadget definition; accepts the same keys as a Phase 1 profile. |
 | `usb.functions` | yes | List of function names or `{name, ...options}` mappings. An empty list is allowed and means **present no USB device at all**. |
-| `payload` | no | List of payload mappings, or bare strings treated as DuckyScript files. |
+| `payload` | no | List of payload mappings, or bare strings. Bare strings infer the type from the extension (`.py`, `.sh`, otherwise DuckyScript). Mapping entries accept `requires` and `requires_timeout`; see [payload-runtime.md](payload-runtime.md#requirements). |
 | `led` | no | Declarative LED state (recorded, not driven in Phase 2). |
 | `on_finish` | no | `none`, `switch_to <mode>`, `reboot`, or `poweroff`. |
 
@@ -133,28 +133,50 @@ installed package.
 
 ## Boot Behaviour
 
-`platypus boot`:
+Boot is split into two systemd units so the USB device comes up quickly and
+payloads never hold up the Bluetooth PAN or the web UI:
+
+| Unit | Command | Ordering |
+|---|---|---|
+| `platypus-mode.service` | `platypus boot --stage gadget` | Before `bluetooth.service`. Applies the USB gadget only. |
+| `platypus-payloads.service` | `platypus boot --stage payloads` | After the gadget. Runs in parallel with the PAN and UI. |
+| `platypus-bluetooth.service` | `platypus bluetooth start` | After Bluetooth and the gadget stage. Never waits for payloads. |
+
+`platypus boot` with no `--stage` runs both stages in order, which is what you
+want for a manual test. `--no-payloads` is the same as `--stage gadget`.
+
+**Gadget stage** (`--stage gadget`):
 
 1. Reads `modes/staged`. If it is missing or empty, the `stealth` mode is used
    when it exists; otherwise boot fails with a clear "no staged mode" error.
 2. Loads and validates that mode.
 3. Tears down and rebuilds the `platypus` gadget via the Phase 1 engine. For
    `stealth` (no functions) it simply tears the gadget down.
-4. Records the mode in `state/current_mode` and runs each payload in order,
-   reporting per-payload results. A payload staged with
-   `platypus payload stage` is appended after the mode's own payloads and
-   cleared after it succeeds. Use `platypus boot --no-payloads` to apply the
-   gadget without executing payloads.
-5. Applies `on_finish`:
-   - `switch_to <mode>` updates `modes/staged` after the gadget is applied.
+4. Records the mode in `state/current_mode`.
+
+**Payload stage** (`--stage payloads`):
+
+1. Reads the current mode from `state/current_mode` (falling back to the staged
+   mode), so payloads always match the USB device that is actually attached.
+2. Runs each payload in order. A payload staged with `platypus payload stage` is
+   appended after the mode's own payloads and cleared after it succeeds.
+3. Before each payload, waits for its declared [requirements](payload-runtime.md#requirements)
+   (for example `hid`). If a requirement is still missing when its
+   `requires_timeout` expires, the payload is reported as failed with the
+   missing capability named, and it is **not** run. A blocked staged payload stays
+   staged for the next boot.
+4. Applies `on_finish`:
+   - `switch_to <mode>` updates `modes/staged`.
    - `reboot` / `poweroff` are recorded but **not** executed automatically.
    - unknown values are reported without changing state.
 
+Because `on_finish` belongs to the payload stage, `--stage gadget` never changes
+the staged mode.
+
 The shipped modes use `on_finish: none`, so nothing switches back by default.
 
-`install.sh` installs and enables `platypus-mode.service`, a oneshot unit that
-runs `platypus boot` after local filesystems (including the configfs mount) are
-ready and before Bluetooth starts.
+`install.sh` installs and enables both units, plus the boot tuning described in
+[boot-performance.md](boot-performance.md).
 
 ## Example Modes
 

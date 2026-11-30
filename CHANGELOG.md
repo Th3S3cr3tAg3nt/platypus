@@ -33,6 +33,30 @@ has not published a numbered release yet, so all work is tracked under
 - `install.sh --update` migrates `modes/active` to `modes/staged` once and never
   overwrites an existing staged selection or clears the queued payload.
 
+### Changed — Faster boot and payload requirements
+
+- The USB gadget and the management plane no longer wait for payloads. Boot is
+  split into `platypus-mode.service` (`platypus boot --stage gadget`, before
+  Bluetooth) and a new `platypus-payloads.service` (`platypus boot --stage
+  payloads`) that runs the current mode's payloads and `on_finish` in parallel
+  with the PAN and web UI. `platypus boot --no-payloads` is now the same as
+  `--stage gadget`.
+- Payloads can declare requirements with `requires: [hid, network, ...]` and an
+  optional `requires_timeout` in the mode entry, or with a `REM requires: hid` /
+  `# requires: network` header line in the file. The orchestrator waits for each
+  capability, then reports a payload as failed, naming what is missing, instead
+  of running it blind. A blocked staged payload stays staged. Manual `payload
+  run` and the web Run button refuse missing requirements at once.
+  New commands: `platypus capabilities` and `platypus payload requirements <file>`.
+- `install.sh` trims boot work on a headless device: cloud-init is disabled
+  (it was holding up `sysinit.target`), `ds=nocloud` is dropped from
+  `cmdline.txt`, netplan files are set to 0600 (NetworkManager was retrying
+  `netplan generate` for over a minute), and the vc4 KMS overlay, camera, display
+  and audio probing are turned off in `config.txt`. See `docs/boot-performance.md`.
+- Fixed: a bare string payload in a mode (for example
+  `payloads/python/hello.py`) was forced to type `ducky`. The type is now inferred
+  from the extension as documented.
+
 ### Added — Management UI controls and payload staging
 
 - The Modes tab shows **Current mode** (the gadget attached right now) and

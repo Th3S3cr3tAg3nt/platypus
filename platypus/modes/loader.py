@@ -19,6 +19,7 @@ import yaml
 
 from ..gadget.errors import GadgetError
 from ..gadget.manager import DEFAULT_GADGET_NAME, DEFAULT_INSTALL_ROOT, GadgetSpec
+from ..requirements import RequirementError, normalize_requirements, requires_timeout
 from .errors import InvalidMode, ModeNotFound
 
 MODE_SUFFIXES = (".yaml", ".yml", ".conf")
@@ -63,13 +64,18 @@ def _normalize_payload(raw: Any, mode_name: str) -> List[Dict[str, Any]]:
     normalized: List[Dict[str, Any]] = []
     for index, item in enumerate(raw):
         if isinstance(item, str):
-            item = {"type": "ducky", "file": item}
+            # The type is inferred from the file extension when the payload runs.
+            item = {"file": item}
         if not isinstance(item, dict):
             raise InvalidMode(f"mode {mode_name!r}: payload[{index}] must be a mapping or string")
         entry = dict(item)
-        entry.setdefault("type", "ducky")
         if not entry.get("file"):
             raise InvalidMode(f"mode {mode_name!r}: payload[{index}] needs a 'file'")
+        try:
+            entry["requires"] = normalize_requirements(entry.get("requires"))
+            requires_timeout(entry)
+        except RequirementError as exc:
+            raise InvalidMode(f"mode {mode_name!r}: payload[{index}]: {exc}") from exc
         normalized.append(entry)
     return normalized
 

@@ -152,8 +152,11 @@ platypus payload run payloads/ducky/example.txt --device /dev/hidg0
 platypus payload stage payloads/ducky/rickroll.txt   # run once after next boot
 platypus payload staged                              # show the staged payload
 platypus payload unstage                             # clear the staged payload
+platypus capabilities                              # what is ready right now
+platypus payload requirements payloads/ducky/rickroll.txt
 sudo platypus boot                 # gadget + payloads + on_finish
-sudo platypus boot --no-payloads   # gadget only, safe wiring check
+sudo platypus boot --stage gadget  # gadget only (what platypus-mode.service runs)
+sudo platypus boot --stage payloads  # payloads only (what platypus-payloads.service runs)
 ```
 
 On an installed Pi, `state/` is root-owned, so payloads that write loot or LED
@@ -162,13 +165,67 @@ redirected to a writable location.
 
 ## Boot Integration
 
-`platypus boot` now:
+Boot runs in two stages, each with its own systemd unit (see
+[mode-system.md](mode-system.md#boot-behaviour)):
 
-1. Applies the staged mode's gadget (or detaches USB for `stealth`).
-2. Builds a `PayloadContext` with the mode name and gadget status.
-3. Runs each payload in order and prints per-payload results.
-4. Applies `on_finish` transitions.
-5. Exits non-zero if any payload failed.
+1. `platypus-mode.service` (`platypus boot --stage gadget`) applies the staged
+   mode's USB gadget before Bluetooth starts.
+2. `platypus-payloads.service` (`platypus boot --stage payloads`) runs the
+   current mode's payloads, then applies `on_finish`. It runs alongside the
+   Bluetooth PAN and web UI, so a slow payload does not delay them.
+
+Each payload first checks its requirements (below), then runs. Failures are
+reported per payload and make the unit exit non-zero, but later payloads still
+run.
+
+## Requirements
+
+A payload can declare the hardware or network it needs. Before it runs, the
+orchestrator waits for each declared capability to become ready, up to the
+payload's timeout. A payload whose requirements are still missing is reported
+as failed, naming the missing capability, and is **not** executed. A blocked
+staged payload stays staged, so it is tried again on the next boot.
+
+Declare requirements in the mode entry:
+
+```yaml
+payload:
+  - file: payloads/ducky/rickroll.txt
+    requires: [hid]
+    requires_timeout: 30        # seconds to wait; default 30, 0 = check once
+```
+
+…or in a header line inside the payload file, which travels with a staged
+payload that has no mode entry:
+
+```text
+REM requires: hid               # DuckyScript
+# requires: network             # Python or Bash
+```
+
+Header lines are only read from the first 40 lines of the file. The two sources
+are combined.
+
+| Capability | Ready when |
+|---|---|
+| `usb-gadget` | A USB gadget is bound to a USB device controller. |
+| `hid` | `/dev/hidg0` (the keyboard) exists. |
+| `storage` | A mass-storage function is part of the gadget. |
+| `usb-net` | An ECM/RNDIS/EEM interface from the gadget is up. |
+| `network` | Some interface other than loopback has an IPv4 address. |
+| `bluetooth` | A Bluetooth controller (`hci0`) is present. |
+| `wifi` | A Wi-Fi interface (`wlan0`) is present. |
+
+Unknown capability names are rejected when a mode is parsed, so a typo fails at
+`mode stage` time rather than at boot. Check what is ready right now with:
+
+```bash
+platypus capabilities
+platypus payload requirements payloads/ducky/rickroll.txt
+```
+
+Manual `payload run` and the web **Run** button apply the same check without
+waiting, so they refuse a payload whose requirements are missing.
 
 ## Examples
 

@@ -33,14 +33,15 @@ sudo platypus gadget teardown
 
 `gadget check` verifies the UDC, configfs mount, kernel modules, and firmware overlay settings before you try to apply a profile. All gadget profiles can be dry-run off-device with `platypus gadget plan <profile>`.
 
-Phase 2 adds persistent modes and Phase 3 executes their payloads. After the first reboot, the `platypus-mode` service applies the **staged** (next-boot) mode and runs its payloads automatically. A fresh install stages the empty `stealth` mode, so the Pi presents no USB device until you choose another mode; the selection then persists until you change it:
+Phase 2 adds persistent modes and Phase 3 executes their payloads. After the first reboot, `platypus-mode.service` applies the **staged** (next-boot) USB gadget, and `platypus-payloads.service` runs its payloads in parallel with the Bluetooth PAN and web UI. Payloads declare what they need (for example `REM requires: hid`) and wait for it before running. A fresh install stages the empty `stealth` mode, so the Pi presents no USB device until you choose another mode; the selection then persists until you change it:
 
 ```bash
 platypus mode list
 platypus mode staged               # staged mode + queued payload + file paths
 sudo platypus mode stage arming    # select for the next boot (persists)
-sudo platypus boot                 # gadget + payloads
-sudo platypus boot --no-payloads   # gadget only
+sudo platypus boot                 # gadget + payloads (both stages, manual run)
+sudo platypus boot --stage gadget  # USB gadget only (what boot runs first)
+platypus capabilities              # which hardware capabilities payloads can use now
 platypus payload validate payloads/ducky/example.txt
 platypus payload run payloads/python/hello.py
 platypus payload stage payloads/ducky/rickroll.txt  # run once after next boot
@@ -48,7 +49,7 @@ platypus payload staged                             # show the staged payload
 platypus payload unstage                            # clear it
 ```
 
-See [Mode System](docs/mode-system.md) for the YAML schema and [Payload Runtime](docs/payload-runtime.md) for DuckyScript, runners, environment variables, loot paths and next-boot payload staging.
+See [Mode System](docs/mode-system.md) for the YAML schema and [Payload Runtime](docs/payload-runtime.md) for DuckyScript, runners, environment variables, loot paths, next-boot payload staging and payload requirements. [Boot Performance](docs/boot-performance.md) explains what `install.sh` trims from a Pi Zero's boot and how to measure it.
 
 Phase 4 adds a Bluetooth PAN and an authenticated management UI on `http://10.42.0.1:8080/`:
 

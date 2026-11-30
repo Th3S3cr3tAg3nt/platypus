@@ -245,10 +245,10 @@ enable_modules() {
 }
 
 install_systemd_units() {
-    log "Installing the mode orchestrator systemd unit..."
+    log "Installing the USB gadget systemd unit (applies the staged mode)..."
     cat > /etc/systemd/system/platypus-mode.service << EOF
 [Unit]
-Description=Platypus Mode Orchestrator
+Description=Platypus USB Gadget (staged mode)
 After=local-fs.target
 Before=bluetooth.service
 RequiresMountsFor=/sys/kernel/config
@@ -257,7 +257,29 @@ RequiresMountsFor=/sys/kernel/config
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=${INSTALL_ROOT}
-ExecStart=/usr/local/bin/platypus boot
+ExecStart=/usr/local/bin/platypus boot --stage gadget
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+    # Payloads run in their own unit, so the Bluetooth PAN and web UI do not
+    # wait for them. Each payload waits only for its own declared requirements.
+    log "Installing the boot payload systemd unit..."
+    cat > /etc/systemd/system/platypus-payloads.service << EOF
+[Unit]
+Description=Platypus Boot Payloads (current mode and staged payload)
+After=platypus-mode.service
+Requires=platypus-mode.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=infinity
+WorkingDirectory=${INSTALL_ROOT}
+ExecStart=/usr/local/bin/platypus boot --stage payloads
 StandardOutput=journal
 StandardError=journal
 
@@ -308,7 +330,48 @@ EOF
 
     systemctl daemon-reload
     systemctl enable platypus-mode.service
+    systemctl enable platypus-payloads.service
     systemctl enable platypus-bluetooth.service
+}
+
+optimise_boot() {
+    # Trims boot-time work a headless Platypus does not need. Every change is
+    # idempotent; see docs/boot-performance.md for the measurements behind it.
+    log "Trimming boot-time work for a headless device..."
+
+    # cloud-init blocks sysinit.target for ~20-60 s on Raspberry Pi OS images.
+    if systemctl list-unit-files cloud-init-main.service >/dev/null 2>&1; then
+        mkdir -p /etc/cloud
+        touch /etc/cloud/cloud-init.disabled
+        systemctl disable cloud-init-main.service cloud-init-local.service \
+            cloud-init-network.service cloud-config.service cloud-final.service \
+            >/dev/null 2>&1 || true
+    fi
+    local cmdline="/boot/firmware/cmdline.txt"
+    [[ -f "${cmdline}" ]] || cmdline="/boot/cmdline.txt"
+    if [[ -f "${cmdline}" ]] && grep -q ' ds=nocloud' "${cmdline}"; then
+        sed -i -E 's/ ds=nocloud[^ ]*//' "${cmdline}"
+        warn "Removed ds=nocloud from ${cmdline}."
+    fi
+
+    # NetworkManager runs 'netplan generate' while netplan files are too open
+    # to read and retries for over a minute. netplan only wants 0600.
+    chmod 600 /lib/netplan/*.yaml /etc/netplan/*.yaml 2>/dev/null || true
+
+    # Headless: no KMS display, camera or audio probing on every boot.
+    local config="/boot/firmware/config.txt"
+    [[ -f "${config}" ]] || config="/boot/config.txt"
+    if [[ -f "${config}" ]]; then
+        sed -i -E \
+            -e 's/^dtoverlay=vc4-kms-v3d/#dtoverlay=vc4-kms-v3d  # disabled by Platypus (headless)/' \
+            -e 's/^max_framebuffers=/#max_framebuffers=/' \
+            -e 's/^dtparam=audio=on/dtparam=audio=off/' \
+            -e 's/^camera_auto_detect=1/camera_auto_detect=0/' \
+            -e 's/^display_auto_detect=1/display_auto_detect=0/' \
+            "${config}"
+        grep -q '^disable_splash=' "${config}" || echo "disable_splash=1" >> "${config}"
+    fi
+    warn "cmdline.txt and config.txt changes take effect on the next reboot."
 }
 
 process_deps() {
@@ -373,6 +436,7 @@ install_python_package
 setup_modes
 enable_modules
 install_systemd_units
+optimise_boot
 process_deps
 configure_wifi
 

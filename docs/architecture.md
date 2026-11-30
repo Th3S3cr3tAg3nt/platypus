@@ -56,7 +56,9 @@ A Bash Bunny–style multi-vector USB attack and automation platform built on th
 - Bluetooth stack (`bluetooth`, `bnep`, etc.)
 
 ### Boot Behaviour
-- Early systemd target that runs the Mode Manager before most other services.
+- The USB gadget is applied by `platypus-mode.service` before Bluetooth starts. Payloads run in `platypus-payloads.service`, in parallel with the PAN and web UI, so a slow payload never delays management access.
+- Each payload waits for its declared capabilities (`hid`, `network`, `bluetooth`, ...) before it runs; see [payload-runtime.md](payload-runtime.md#requirements).
+- Boot time is tuned by `install.sh`; see [boot-performance.md](boot-performance.md).
 
 ### Suggested Filesystem Layout
 
@@ -229,8 +231,9 @@ per-device passphrase is generated into `config/config.yaml` and shown by
 | Service                    | Responsibility                                      | Notes |
 |---------------------------|-----------------------------------------------------|-------|
 | `platypus-early.service`   | Load modules, mount payload partition if needed     | Very early |
-| `platypus-mode.service`    | Read staged mode, configure gadgets, start payloads | Critical path |
-| `platypus-bluetooth.service` | Bring up Bluetooth PAN + web UI (`platypus bluetooth start`) | Implemented; runs in parallel |
+| `platypus-mode.service`    | Read staged mode, apply the USB gadget (`boot --stage gadget`) | Critical path; before Bluetooth |
+| `platypus-payloads.service` | Run current mode's payloads and `on_finish` (`boot --stage payloads`) | Runs in parallel with the PAN/UI; payloads check their requirements first |
+| `platypus-bluetooth.service` | Bring up Bluetooth PAN + web UI (`platypus bluetooth start`) | Implemented; never waits for payloads |
 | `platypus-wifi.service`      | One-shot Wi-Fi AP fallback (`platypus wifi start`)           | Installed but disabled (manual) |
 | `platypus-watchdog` (opt.) | Monitor for mode-switch requests or failed payloads | Optional |
 

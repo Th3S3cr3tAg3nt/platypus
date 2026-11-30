@@ -104,7 +104,9 @@ def test_legacy_active_pointer_is_read_and_migrated(root: Path):
 
 def test_payload_entries_are_normalized(root: Path):
     mode = load_mode(root / "modes" / "examples" / "attack.yaml", install_root=root)
-    assert mode.payload == [{"type": "ducky", "file": "payloads/ducky/example.txt"}]
+    assert mode.payload == [
+        {"type": "ducky", "file": "payloads/ducky/example.txt", "requires": []}
+    ]
     assert mode.on_finish == "none"
 
 
@@ -115,3 +117,19 @@ def test_stealth_mode_has_no_usb_functions(root: Path):
     assert mode.usb.functions == []
     assert mode.payload == []
     assert mode.on_finish == "none"
+
+
+def test_string_payloads_keep_the_extension_inferred_type(root: Path):
+    (root / "modes" / "inferred.yaml").write_text(
+        "name: inferred\nusb:\n  functions: [hid]\n"
+        "payload:\n  - payloads/python/hello.py\n  - payloads/bash/hello.sh\n",
+        encoding="utf-8",
+    )
+
+    mode = load_mode(root / "modes" / "inferred.yaml", install_root=root)
+
+    assert [entry["file"] for entry in mode.payload] == [
+        "payloads/python/hello.py",
+        "payloads/bash/hello.sh",
+    ]
+    assert all("type" not in entry for entry in mode.payload)

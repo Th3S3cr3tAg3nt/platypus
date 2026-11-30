@@ -175,7 +175,9 @@ Restart=on-failure
 
 The service can run in parallel with the USB mode orchestrator. Bluetooth PAN
 clients receive an address on `br0`; the USB gadget still presents whatever
-functions the current mode applied.
+functions the current mode applied. Boot payloads run in their own unit
+(`platypus-payloads.service`), so the PAN and web UI come up without waiting for
+them.
 
 ## Security Notes
 
