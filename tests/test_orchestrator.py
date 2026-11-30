@@ -5,7 +5,7 @@ import pytest
 
 from platypus.gadget.configfs import MemoryFS
 from platypus.modes import ModeNotFound, read_active_mode, write_active_mode
-from platypus.orchestrator import Orchestrator
+from platypus.orchestrator import Orchestrator, read_applied_mode
 from platypus.payloads import PayloadResult
 
 REPO_MODES = Path(__file__).resolve().parents[1] / "modes"
@@ -65,6 +65,7 @@ def test_apply_mode_builds_gadget_without_changing_active_pointer(root: Path):
     assert result.gadget.functions == ["mass_storage.usb0"]
     assert fs.is_symlink("platypus/configs/c.1/mass_storage.usb0")
     assert read_active_mode(root / "modes") is None
+    assert read_applied_mode(root) == "arming"
 
 
 def test_run_applies_active_mode_and_reports_queued_payloads(root: Path):
@@ -79,6 +80,7 @@ def test_run_applies_active_mode_and_reports_queued_payloads(root: Path):
     assert len(result.payloads) == 1
     assert result.actions == ["switched active mode to arming"]
     assert read_active_mode(root / "modes") == "arming"
+    assert read_applied_mode(root) == "attack"
 
 
 def test_run_without_active_mode_fails(root: Path):

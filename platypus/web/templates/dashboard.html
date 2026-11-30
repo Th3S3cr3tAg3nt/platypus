@@ -4,9 +4,10 @@
 <h2>Platypus status</h2>
 <div class="cards">
   <section class="card">
-    <h3>Active mode</h3>
+    <h3>Active mode (next boot)</h3>
     <p>{{ active_mode or '(not set)' }}</p>
-    <p class="muted small">Mode changes take effect at the next boot unless you reapply the gadget from the CLI.</p>
+    <p class="muted small">Applied USB mode: <strong>{{ applied_mode or 'unknown' }}</strong></p>
+    <p class="muted small">Mode changes take effect at the next boot unless you apply one from the CLI with <code>sudo platypus mode apply &lt;name&gt;</code>.</p>
     <div class="actions"><a href="{{ url_for('modes_page') }}"><button>Manage modes</button></a></div>
   </section>
   <section class="card">

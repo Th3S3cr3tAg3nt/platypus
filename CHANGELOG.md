@@ -11,6 +11,14 @@ has not published a numbered release yet, so all work is tracked under
 
 ### Fixed — HID payloads
 
+- The HID report descriptor is now the canonical 63-byte boot keyboard
+  descriptor. It previously declared the modifier byte as *constant*, so the
+  host ignored `GUI`, `CTRL`, `ALT` and `SHIFT`. The function also advertises
+  boot-interface subclass/protocol `1/1` by default.
+- CLI and web status now distinguish **Active mode (next boot)** from
+  **Applied mode (current USB gadget)**. `platypus mode apply` and boot record
+  the applied mode in state, so using `mode apply` no longer looks like the
+  wrong mode is active.
 - `HidKeyboard` no longer creates a regular file at `/dev/hidg0` when the HID
   gadget is missing. It opens with `O_WRONLY` (never `O_CREAT`), requires a
   character device, and returns an actionable `PayloadError` naming the mode to

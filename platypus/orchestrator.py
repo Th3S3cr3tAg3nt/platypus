@@ -17,7 +17,20 @@ from .modes import (
     read_active_mode,
     write_active_mode,
 )
+from .paths import runtime_paths
 from .payloads import PayloadContext, PayloadResult, PayloadRunner
+
+
+def read_applied_mode(root: Union[str, Path]) -> Optional[str]:
+    """Return the mode whose gadget was last applied, or None if unknown."""
+
+    try:
+        value = (runtime_paths(root).state_dir / "applied_mode").read_text(
+            encoding="utf-8"
+        ).strip()
+    except OSError:
+        return None
+    return value or None
 
 
 @dataclass
@@ -71,6 +84,20 @@ class Orchestrator:
         self.runner = runner
         self.run_payloads = run_payloads
 
+    @property
+    def applied_mode_file(self) -> Path:
+        return runtime_paths(self.root).state_dir / "applied_mode"
+
+    def _record_applied_mode(self, name: str) -> None:
+        """Remember which mode is actually on the USB port right now."""
+
+        try:
+            path = self.applied_mode_file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name + "\n", encoding="utf-8")
+        except OSError:
+            pass
+
     def get_active_mode_name(self) -> Optional[str]:
         return read_active_mode(self.modes_dir)
 
@@ -90,6 +117,7 @@ class Orchestrator:
         mode = self.load_mode(name)
         manager = GadgetManager(fs=self.fs, udc=self.udc, install_root=self.root)
         status = manager.apply(mode.usb)
+        self._record_applied_mode(mode.name)
         return BootResult(mode=mode.name, gadget=status, payloads=mode.payload)
 
     def run(self) -> BootResult:
@@ -100,6 +128,7 @@ class Orchestrator:
         mode = self.load_mode(name)
         manager = GadgetManager(fs=self.fs, udc=self.udc, install_root=self.root)
         status = manager.apply(mode.usb)
+        self._record_applied_mode(mode.name)
 
         results: List[PayloadResult] = []
         if self.run_payloads and mode.payload:

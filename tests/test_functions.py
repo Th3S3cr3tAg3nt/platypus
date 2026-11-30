@@ -34,9 +34,12 @@ def test_network_function_detection():
 
 
 def test_hid_descriptor_is_a_boot_keyboard_descriptor():
-    assert BOOT_KEYBOARD_REPORT_DESCRIPTOR[0:2] == bytes([0x05, 0x01])
-    assert BOOT_KEYBOARD_REPORT_DESCRIPTOR[-1] == 0xC0
-    assert 0x81 in BOOT_KEYBOARD_REPORT_DESCRIPTOR
+    descriptor = BOOT_KEYBOARD_REPORT_DESCRIPTOR
+    assert len(descriptor) == 63
+    assert descriptor[0:2] == bytes([0x05, 0x01])
+    assert descriptor[-1] == 0xC0
+    assert bytes([0x19, 0xE0, 0x29, 0xE7]) in descriptor  # modifier usages
+    assert bytes([0x81, 0x02]) in descriptor  # modifier bits are Data/Var
 
 
 def test_validate_request_resolves_mass_storage_backing_file(tmp_path: Path):
@@ -77,6 +80,8 @@ def test_create_function_writes_hid_attributes():
     assert name == "hid.usb0"
     assert fs.read_bytes("platypus/functions/hid.usb0/report_desc") == BOOT_KEYBOARD_REPORT_DESCRIPTOR
     assert fs.read_text("platypus/functions/hid.usb0/report_length") == "8"
+    assert fs.read_text("platypus/functions/hid.usb0/protocol") == "1"
+    assert fs.read_text("platypus/functions/hid.usb0/subclass") == "1"
 
 
 def test_create_function_writes_rndis_attributes():

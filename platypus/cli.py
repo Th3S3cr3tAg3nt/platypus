@@ -27,7 +27,7 @@ from .gadget.functions import FUNCTIONS
 from .gadget.manager import DEFAULT_GADGET_NAME, DEFAULT_INSTALL_ROOT, parse_id
 from .log import record
 from .modes import ModeError, list_modes, read_active_mode
-from .orchestrator import Orchestrator
+from .orchestrator import Orchestrator, read_applied_mode
 from .paths import runtime_paths
 from .payloads import (
     TYPE_ALIASES,
@@ -61,9 +61,12 @@ def cmd_status(args: argparse.Namespace) -> int:
     print(f"  Version       : {__version__}")
     active = root / "modes" / "active"
     if active.exists():
-        print(f"  Active mode   : {active.read_text(encoding='utf-8').strip()}")
+        print(f"  Active mode   : {active.read_text(encoding='utf-8').strip()} (next boot)")
     else:
         print("  Active mode   : (not set)")
+    applied = read_applied_mode(root)
+    if applied:
+        print(f"  Applied mode  : {applied} (current USB gadget)")
     print(f"  Bluetooth UI  : {cfg.web_url() if cfg.web.enabled else 'disabled'}")
     print("USB gadget:")
     try:

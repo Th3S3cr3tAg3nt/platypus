@@ -10,25 +10,32 @@ from .configfs import FsAdapter
 from .errors import InvalidFunction, MassStorageBackingMissing
 
 
-# Standard 8-byte boot keyboard report descriptor.  Suitable for /dev/hidg0.
+# Standard 63-byte USB boot keyboard report descriptor for /dev/hidg0.
+# Byte 0 is the modifier bitmask (LCtrl..RGUI), byte 1 reserved, bytes 2-7
+# the 6-key rollover array.  The modifier field must be Data/Var, not Const:
+# otherwise the host ignores GUI/CTRL/SHIFT and only plain keys arrive.
 BOOT_KEYBOARD_REPORT_DESCRIPTOR = bytes(
     [
         0x05, 0x01,        # USAGE_PAGE (Generic Desktop)
         0x09, 0x06,        # USAGE (Keyboard)
         0xA1, 0x01,        # COLLECTION (Application)
         0x05, 0x07,        #   USAGE_PAGE (Keyboard)
-        0x75, 0x08,        #   REPORT_SIZE (8)
+        0x19, 0xE0,        #   USAGE_MINIMUM (Left Control)
+        0x29, 0xE7,        #   USAGE_MAXIMUM (Right GUI)
+        0x15, 0x00,        #   LOGICAL_MINIMUM (0)
+        0x25, 0x01,        #   LOGICAL_MAXIMUM (1)
+        0x75, 0x01,        #   REPORT_SIZE (1)
         0x95, 0x08,        #   REPORT_COUNT (8)
-        0x81, 0x03,        #   INPUT (Cnst,Var,Abs)
-        0x95, 0x01,        #   REPORT_COUNT (1)
+        0x81, 0x02,        #   INPUT (Data,Var,Abs) - modifier bits
         0x75, 0x08,        #   REPORT_SIZE (8)
-        0x81, 0x03,        #   INPUT (Cnst,Var,Abs)
+        0x95, 0x01,        #   REPORT_COUNT (1)
+        0x81, 0x03,        #   INPUT (Cnst,Var,Abs) - reserved byte
         0x95, 0x05,        #   REPORT_COUNT (5)
         0x75, 0x01,        #   REPORT_SIZE (1)
         0x05, 0x08,        #   USAGE_PAGE (LEDs)
         0x19, 0x01,        #   USAGE_MINIMUM (Num Lock)
         0x29, 0x05,        #   USAGE_MAXIMUM (Kana)
-        0x91, 0x02,        #   OUTPUT (Cnst,Var,Abs)
+        0x91, 0x02,        #   OUTPUT (Data,Var,Abs)
         0x95, 0x01,        #   REPORT_COUNT (1)
         0x75, 0x03,        #   REPORT_SIZE (3)
         0x91, 0x03,        #   OUTPUT (Cnst,Var,Abs)
@@ -73,10 +80,10 @@ def _as_bool(value: Any) -> str:
 def _configure_hid(fs: FsAdapter, function_dir: str, options: Dict[str, Any]) -> None:
     fs.write_bytes(f"{function_dir}/report_desc", BOOT_KEYBOARD_REPORT_DESCRIPTOR)
     fs.write_text(f"{function_dir}/report_length", str(options.get("report_length", 8)))
-    if "protocol" in options:
-        fs.write_text(f"{function_dir}/protocol", str(options["protocol"]))
-    if "subclass" in options:
-        fs.write_text(f"{function_dir}/subclass", str(options["subclass"]))
+    # Advertise the USB boot-interface class so hosts bind it as a keyboard
+    # without depending on HID parser quirks.
+    fs.write_text(f"{function_dir}/protocol", str(options.get("protocol", 1)))
+    fs.write_text(f"{function_dir}/subclass", str(options.get("subclass", 1)))
 
 
 def _ifname_pattern(value: Any) -> str:

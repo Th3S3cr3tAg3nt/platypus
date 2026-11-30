@@ -25,6 +25,7 @@ from ..gadget import GadgetManager
 from ..gadget.errors import GadgetError
 from ..log import record, tail
 from ..modes import MODE_SUFFIXES, list_modes, load_mode, read_active_mode, write_active_mode
+from ..orchestrator import read_applied_mode
 from ..paths import runtime_paths
 from ..payloads import (
     PayloadContext,
@@ -135,6 +136,7 @@ def create_app(
             "request": request,
             "cfg": cfg,
             "active_mode": read_active_mode(modes_dir),
+            "applied_mode": read_applied_mode(cfg.root),
             "web_url": cfg.web_url(),
             "max_file_bytes": MAX_FILE_BYTES,
         }
