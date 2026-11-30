@@ -7,6 +7,7 @@ from platypus.gadget.configfs import MemoryFS
 from platypus.modes import ModeNotFound, read_active_mode, write_active_mode
 from platypus.orchestrator import Orchestrator, read_applied_mode
 from platypus.payloads import PayloadResult
+from platypus.staging import read_staged_payload, write_staged_payload
 
 REPO_MODES = Path(__file__).resolve().parents[1] / "modes"
 
@@ -165,3 +166,62 @@ def test_on_finish_reboot_is_recorded_but_not_executed(root: Path, tmp_path: Pat
 
     assert result.actions == ["reboot requested (not executed automatically)"]
     assert read_active_mode(root / "modes") == "rebooting"
+
+
+def test_run_appends_and_clears_successful_staged_payload(root: Path):
+    (root / "payloads" / "ducky").mkdir(parents=True)
+    (root / "payloads" / "ducky" / "rickroll.txt").write_text(
+        "REM demo\n", encoding="utf-8"
+    )
+    mode_file = root / "modes" / "hid_only_local.yaml"
+    mode_file.write_text(
+        "name: hid_only_local\nusb:\n  functions: [hid]\n",
+        encoding="utf-8",
+    )
+    write_active_mode(root / "modes", "hid_only_local")
+    staged = "payloads/ducky/rickroll.txt"
+    write_staged_payload(root, staged)
+    runner = FakeRunner([PayloadResult("ducky", staged, True)])
+
+    result = make_orchestrator(root, runner=runner, run_payloads=True).run()
+
+    assert runner.calls[0][-1] == {"file": staged}
+    assert result.payloads[-1] == {"file": staged}
+    assert read_staged_payload(root) is None
+
+
+def test_run_keeps_staged_payload_when_it_fails(root: Path):
+    (root / "payloads" / "ducky").mkdir(parents=True)
+    (root / "payloads" / "ducky" / "rickroll.txt").write_text(
+        "REM demo\n", encoding="utf-8"
+    )
+    mode_file = root / "modes" / "hid_only_local.yaml"
+    mode_file.write_text(
+        "name: hid_only_local\nusb:\n  functions: [hid]\n",
+        encoding="utf-8",
+    )
+    write_active_mode(root / "modes", "hid_only_local")
+    staged = "payloads/ducky/rickroll.txt"
+    write_staged_payload(root, staged)
+    runner = FakeRunner([PayloadResult("ducky", staged, False, error="no HID")])
+
+    result = make_orchestrator(root, runner=runner, run_payloads=True).run()
+
+    assert result.has_failures is True
+    assert read_staged_payload(root) == staged
+
+
+def test_run_without_payloads_does_not_clear_staged_payload(root: Path):
+    mode_file = root / "modes" / "hid_only_local.yaml"
+    mode_file.write_text(
+        "name: hid_only_local\nusb:\n  functions: [hid]\n",
+        encoding="utf-8",
+    )
+    write_active_mode(root / "modes", "hid_only_local")
+    staged = "payloads/ducky/rickroll.txt"
+    write_staged_payload(root, staged)
+
+    result = make_orchestrator(root, run_payloads=False).run()
+
+    assert result.payloads == [{"file": staged}]
+    assert read_staged_payload(root) == staged

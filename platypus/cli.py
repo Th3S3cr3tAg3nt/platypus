@@ -30,12 +30,18 @@ from .modes import ModeError, list_modes, read_active_mode
 from .orchestrator import Orchestrator, read_applied_mode
 from .paths import runtime_paths
 from .payloads import (
+    PAYLOAD_SUFFIXES,
     TYPE_ALIASES,
     PayloadContext,
     PayloadError,
     PayloadRunner,
     infer_payload_type,
     validate_script,
+)
+from .staging import (
+    clear_staged_payload,
+    read_staged_payload,
+    write_staged_payload,
 )
 from .web.errors import WebError
 from .web.server import serve
@@ -490,6 +496,55 @@ def cmd_payload_run(args: argparse.Namespace) -> int:
     return 0 if result.ok else 1
 
 
+def _payload_stage_reference(root: str, raw: str) -> str:
+    payloads_dir = (Path(root) / "payloads").resolve()
+    raw_path = Path(raw).expanduser()
+    candidates = (
+        [raw_path]
+        if raw_path.is_absolute()
+        else [Path(root) / raw_path, payloads_dir / raw_path]
+    )
+    for candidate in candidates:
+        resolved = candidate.resolve()
+        if not resolved.is_file():
+            continue
+        try:
+            relative = resolved.relative_to(payloads_dir)
+        except ValueError:
+            continue
+        if resolved.suffix.lower() not in PAYLOAD_SUFFIXES:
+            raise PayloadError(
+                "unsupported payload extension; use one of "
+                + ", ".join(PAYLOAD_SUFFIXES)
+            )
+        return f"payloads/{relative.as_posix()}"
+    raise PayloadError(f"payload file does not exist under {payloads_dir}: {raw}")
+
+
+def cmd_payload_stage(args: argparse.Namespace) -> int:
+    try:
+        reference = _payload_stage_reference(args.root, args.file)
+    except PayloadError as exc:
+        return _handle_error(exc)
+    write_staged_payload(args.root, reference)
+    print(f"Staged for next boot: {reference}")
+    return 0
+
+
+def cmd_payload_unstage(args: argparse.Namespace) -> int:
+    if clear_staged_payload(args.root):
+        print("Staged payload cleared")
+    else:
+        print("No payload staged")
+    return 0
+
+
+def cmd_payload_staged(args: argparse.Namespace) -> int:
+    staged = read_staged_payload(args.root)
+    print(staged or "No payload staged")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="platypus",
@@ -593,6 +648,21 @@ def build_parser() -> argparse.ArgumentParser:
     payload_run.add_argument("--device", default=None, help="HID device for DuckyScript")
     _add_root_argument(payload_run)
     payload_run.set_defaults(handler=cmd_payload_run)
+
+    payload_stage = payload_sub.add_parser(
+        "stage", help="Stage one payload to run after the next boot"
+    )
+    payload_stage.add_argument("file", help="payload path under payloads/")
+    _add_root_argument(payload_stage)
+    payload_stage.set_defaults(handler=cmd_payload_stage)
+
+    payload_unstage = payload_sub.add_parser("unstage", help="Clear the staged payload")
+    _add_root_argument(payload_unstage)
+    payload_unstage.set_defaults(handler=cmd_payload_unstage)
+
+    payload_staged = payload_sub.add_parser("staged", help="Show the staged payload")
+    _add_root_argument(payload_staged)
+    payload_staged.set_defaults(handler=cmd_payload_staged)
 
     bluetooth = sub.add_parser("bluetooth", help="Bluetooth adapter, PAN and web UI")
     bluetooth_sub = bluetooth.add_subparsers(dest="bluetooth_command")

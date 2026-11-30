@@ -64,6 +64,8 @@ def test_pages_render(client):
         response = web.get(path, auth=AUTH)
         assert response.status_code == 200, path
         assert "Platypus" in response.text
+        assert 'id="offline-overlay"' in response.text
+        assert 'class="ping-spinner"' in response.text
 
 
 def test_inline_handlers_quote_json_arguments_safely(client):
@@ -91,15 +93,119 @@ def test_api_status_reports_applied_mode(client):
     assert payload["applied_mode"] == "hid_only"
 
 
-def test_modes_page_shows_applied_mode(client):
+def test_api_status_sets_no_cache_headers(client):
     web, root = client
+
+    response = web.get("/api/status", auth=AUTH)
+
+    assert "no-store" in response.headers["cache-control"]
+    assert response.headers["pragma"] == "no-cache"
+    assert response.headers["expires"] == "0"
+
+
+def test_modes_page_shows_current_and_active_mode_boxes(client):
+    web, root = client
+    (root / "modes" / "demo.yaml").write_text(VALID_MODE, encoding="utf-8")
+    (root / "modes" / "active").write_text("demo\n", encoding="utf-8")
     (root / "state" / "applied_mode").write_text("hid_only\n", encoding="utf-8")
 
     response = web.get("/modes", auth=AUTH)
 
     assert response.status_code == 200
-    assert "Active mode (next boot)" in response.text
-    assert "Applied USB mode (right now):</strong> hid_only" in response.text
+    assert "Current Mode" in response.text
+    assert "Active Mode" in response.text
+    assert '<p class="mode-name">hid_only</p>' in response.text
+    assert '<p class="mode-name">demo</p>' in response.text
+    assert 'onclick=\'applyMode("demo.yaml")\'' in response.text
+    assert "onclick='rebootNow()'" in response.text
+
+
+def test_mode_apply_endpoint_applies_without_changing_active(client, monkeypatch):
+    web, root = client
+    (root / "modes" / "demo.yaml").write_text(VALID_MODE, encoding="utf-8")
+    (root / "modes" / "active").write_text("demo\n", encoding="utf-8")
+    applied = []
+
+    class FakeOrchestrator:
+        def __init__(self, install_root):
+            assert Path(install_root) == root
+
+        def apply_mode(self, name):
+            applied.append(name)
+            return type("Result", (), {"mode": name})()
+
+    monkeypatch.setattr("platypus.web.app.Orchestrator", FakeOrchestrator)
+
+    response = web.post("/api/modes/demo.yaml/apply", auth=AUTH)
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "applied": "demo"}
+    assert applied == ["demo"]
+    assert (root / "modes" / "active").read_text().strip() == "demo"
+
+
+def test_reboot_endpoint_schedules_a_detached_reboot(client, monkeypatch):
+    web, root = client
+    calls = []
+
+    def fake_popen(args, **kwargs):
+        calls.append((args, kwargs))
+
+    monkeypatch.setattr("platypus.web.app.subprocess.Popen", fake_popen)
+
+    response = web.post("/api/system/reboot", auth=AUTH)
+
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+    assert calls and "systemctl reboot" in calls[0][0][-1]
+    assert calls[0][1]["start_new_session"] is True
+
+
+def test_payloads_page_hides_non_payload_files(client):
+    web, root = client
+    (root / "payloads" / ".gitkeep").write_text("", encoding="utf-8")
+    (root / "payloads" / "README.md").write_text("# notes\n", encoding="utf-8")
+    (root / "payloads" / "ducky" / "rickroll.txt").write_text("REM demo\n", encoding="utf-8")
+
+    response = web.get("/payloads", auth=AUTH)
+
+    assert "ducky/rickroll.txt" in response.text
+    assert ".gitkeep" not in response.text
+    assert "README.md" not in response.text
+
+
+def test_payload_staging_round_trip_and_delete(client):
+    web, root = client
+    (root / "payloads" / "ducky" / "rickroll.txt").write_text("REM demo\n", encoding="utf-8")
+
+    staged = web.post("/api/payloads/ducky/rickroll.txt/stage", auth=AUTH)
+    assert staged.status_code == 200
+    assert staged.json()["staged"] == "ducky/rickroll.txt"
+    assert (root / "state" / "staged_payload").read_text().strip() == (
+        "payloads/ducky/rickroll.txt"
+    )
+
+    page = web.get("/payloads", auth=AUTH)
+    assert "Staged for next boot" in page.text
+    assert "<code>ducky/rickroll.txt</code>" in page.text
+    assert web.get("/api/status", auth=AUTH).json()["staged_payload"] == (
+        "ducky/rickroll.txt"
+    )
+
+    assert web.post("/api/payloads/ducky/rickroll.txt/delete", auth=AUTH).status_code == 200
+    assert not (root / "state" / "staged_payload").exists()
+
+
+def test_unstage_clears_staged_payload(client):
+    web, root = client
+    (root / "payloads" / "ducky" / "rickroll.txt").write_text("REM demo\n", encoding="utf-8")
+    web.post("/api/payloads/ducky/rickroll.txt/stage", auth=AUTH)
+
+    response = web.post("/api/staged-payload/clear", auth=AUTH)
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "removed": True}
+    assert not (root / "state" / "staged_payload").exists()
 
 
 def test_web_records_activity_log(client):
@@ -151,6 +257,14 @@ def test_path_traversal_is_rejected(client):
 
 def test_payload_upload_validation_and_run(client, monkeypatch):
     web, root = client
+
+    rejected = web.post(
+        "/api/payloads",
+        json={"name": "notes.md", "content": "# not a payload\n"},
+        auth=AUTH,
+    )
+    assert rejected.status_code == 400
+    assert "unsupported payload extension" in rejected.json()["detail"]
 
     good = web.post(
         "/api/payloads",

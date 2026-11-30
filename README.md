@@ -42,9 +42,12 @@ sudo platypus boot                 # gadget + payloads
 sudo platypus boot --no-payloads   # gadget only
 platypus payload validate payloads/ducky/example.txt
 platypus payload run payloads/python/hello.py
+platypus payload stage payloads/ducky/rickroll.txt  # run once after next boot
+platypus payload staged                             # show the staged payload
+platypus payload unstage                            # clear it
 ```
 
-See [Mode System](docs/mode-system.md) for the YAML schema and [Payload Runtime](docs/payload-runtime.md) for DuckyScript, runners, environment variables and loot paths.
+See [Mode System](docs/mode-system.md) for the YAML schema and [Payload Runtime](docs/payload-runtime.md) for DuckyScript, runners, environment variables, loot paths and next-boot payload staging.
 
 Phase 4 adds a Bluetooth PAN and an authenticated management UI on `http://10.42.0.1:8080/`:
 
@@ -56,7 +59,15 @@ sudo systemctl start platypus-bluetooth.service
 sudo platypus bluetooth trust AA:BB:CC:DD:EE:FF  # optional fallback for reconnect issues
 ```
 
-The UI shows device status, switches the active mode, edits modes/payloads, runs payloads, and downloads loot. Change the default PIN in `config/config.yaml` before deployment. Start/stop of `platypus-bluetooth.service`, PAN bring-up/teardown, headless service authorization, auth, pages and API were verified on Pi Zero W v1.1 (kernel 6.18). See [Bluetooth Management](docs/bluetooth-management.md).
+The UI shows device status, side-by-side **Current Mode** and **Active Mode**
+boxes, switches the active mode, applies a mode immediately or reboots when
+explicitly confirmed, edits modes/payloads, runs payloads, stages one payload
+for the next boot, and downloads loot. Live status is not cached, and pages
+show a reconnect overlay with an estimated Bluetooth PAN recovery bar when the
+Pi reboots. Change the default PIN in `config/config.yaml` before deployment.
+Start/stop of `platypus-bluetooth.service`, PAN bring-up/teardown, headless
+service authorization, auth, pages and API were verified on Pi Zero W v1.1
+(kernel 6.18). See [Bluetooth Management](docs/bluetooth-management.md).
 
 Phase 5 adds repeatable module updates and explicit runtime write paths:
 

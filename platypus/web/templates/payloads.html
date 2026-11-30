@@ -2,9 +2,22 @@
 {% block title %}Payloads{% endblock %}
 {% block content %}
 <h2>Payloads</h2>
+<div class="panel" style="margin-bottom:16px">
+  {% if staged_payload %}
+  <div class="toolbar">
+    <strong>Staged for next boot:</strong>
+    <code>{{ staged_payload }}</code>
+    <button onclick='unstagePayload()'>Unstage</button>
+  </div>
+  <p class="muted small">This payload runs automatically after the active mode's gadget is applied at boot. Only one payload can be staged.</p>
+  {% else %}
+  <p><strong>No payload staged.</strong></p>
+  <p class="muted small">Stage one payload to run automatically after the active mode's gadget is applied at the next boot.</p>
+  {% endif %}
+</div>
 <div class="panel">
   <div class="toolbar">
-    <input type="file" id="upload-payload" accept=".txt,.py,.sh,.duck">
+    <input type="file" id="upload-payload" accept=".txt,.py,.sh,.bash,.duck,.ducky">
     <button class="primary" onclick="uploadFile('payload')">Upload payload</button>
     <span id="result"></span>
   </div>
@@ -20,6 +33,12 @@
         <td class="actions">
           <a href="/payloads/edit?path={{ file.path|urlencode }}"><button>Edit</button></a>
           <button onclick='runPayload({{ file.path|tojson }})'>Run</button>
+          {% if staged_payload == file.path %}
+          <span class="badge">staged</span>
+          <button onclick='unstagePayload()'>Unstage</button>
+          {% else %}
+          <button onclick='stagePayload({{ file.path|tojson }})'>Stage</button>
+          {% endif %}
           <button class="danger" onclick='deleteFile("payload", {{ file.path|tojson }})'>Delete</button>
         </td>
       </tr>

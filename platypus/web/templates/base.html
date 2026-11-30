@@ -39,6 +39,18 @@
     #result:not(:empty) { padding:10px 12px; border:1px solid var(--line); border-radius:6px; background:#0e131a; white-space:pre-wrap; }
     #result.error { color:var(--danger); border-color:var(--danger); }
     .warn { border-left:3px solid var(--danger); padding-left:12px; color:#ffd0d0; }
+    .mode-name { font-size:24px; font-weight:600; margin:4px 0 10px; color:var(--accent); }
+    .badge { display:inline-block; padding:2px 7px; border:1px solid var(--line); border-radius:999px; color:var(--muted); font-size:12px; }
+    #offline-overlay { position:fixed; inset:0; z-index:1000; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(116,124,136,.62); backdrop-filter:blur(5px); }
+    #offline-overlay[hidden] { display:none; }
+    .offline-card { width:100%; max-width:440px; text-align:center; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:28px; box-shadow:0 20px 60px rgba(0,0,0,.45); }
+    .offline-card h2 { margin:0 0 8px; }
+    .ping-spinner { position:relative; width:58px; height:58px; margin:0 auto 16px; background:radial-gradient(circle, var(--accent) 0 5px, transparent 6px); }
+    .ping-spinner::before, .ping-spinner::after { content:""; position:absolute; inset:0; border:3px solid var(--accent); border-radius:50%; opacity:0; animation:ping-ring 1.9s cubic-bezier(0,.2,.8,1) infinite; }
+    .ping-spinner::after { animation-delay:.95s; }
+    @keyframes ping-ring { 0% { transform:scale(.14); opacity:.9; } 100% { transform:scale(1); opacity:0; } }
+    .offline-progress { height:7px; margin:18px 0 10px; overflow:hidden; background:#0e131a; border:1px solid var(--line); border-radius:999px; }
+    #offline-progress-bar { display:block; width:0; height:100%; background:var(--accent); transition:width .45s linear; }
   </style>
 </head>
 <body>
@@ -56,11 +68,20 @@
   <main>
     {% block content %}{% endblock %}
   </main>
+  <div id="offline-overlay" hidden role="status" aria-live="polite">
+    <div class="offline-card">
+      <div class="ping-spinner" aria-hidden="true"></div>
+      <h2 id="offline-title">Waiting for Platypus…</h2>
+      <p id="offline-message">The management interface is not responding.</p>
+      <div class="offline-progress"><span id="offline-progress-bar"></span></div>
+      <p id="offline-detail" class="muted small">Bluetooth PAN usually comes back in about 60 seconds.</p>
+    </div>
+  </div>
   <script>
     function pathFor(p) { return p.split('/').map(encodeURIComponent).join('/'); }
 
     async function apiRequest(path, method = 'POST', body) {
-      const options = { method, headers: {} };
+      const options = { method, headers: {}, cache: 'no-store' };
       if (body !== undefined) {
         options.headers['Content-Type'] = 'application/json';
         options.body = JSON.stringify(body);
@@ -83,6 +104,40 @@
       try {
         const data = await apiRequest('/api/modes/' + pathFor(path) + '/activate');
         showResult('Active mode set to ' + data.active + ' for next boot. Reloading…');
+        setTimeout(() => location.reload(), 700);
+      } catch (e) { showResult(e.message, false); }
+    }
+
+    async function applyMode(path) {
+      if (!confirm('Apply this mode to the USB gadget now? The device will re-enumerate.')) return;
+      try {
+        const data = await apiRequest('/api/modes/' + pathFor(path) + '/apply');
+        showResult('Applied ' + data.applied + ' to the current USB gadget. Reloading…');
+        setTimeout(() => location.reload(), 900);
+      } catch (e) { showResult(e.message, false); }
+    }
+
+    async function rebootNow() {
+      if (!confirm('Reboot the Pi now?')) return;
+      try {
+        await apiRequest('/api/system/reboot');
+        suppressPingSuccessUntil = Date.now() + 8000;
+        startOutage('Reboot requested. Waiting for Platypus to come back…');
+      } catch (e) { showResult(e.message, false); }
+    }
+
+    async function stagePayload(path) {
+      try {
+        const data = await apiRequest('/api/payloads/' + pathFor(path) + '/stage');
+        showResult('Staged ' + data.staged + ' to run after the next boot. Reloading…');
+        setTimeout(() => location.reload(), 700);
+      } catch (e) { showResult(e.message, false); }
+    }
+
+    async function unstagePayload() {
+      try {
+        await apiRequest('/api/staged-payload/clear');
+        showResult('Staged payload cleared. Reloading…');
         setTimeout(() => location.reload(), 700);
       } catch (e) { showResult(e.message, false); }
     }
@@ -123,6 +178,80 @@
         showResult((data.ok ? 'OK: ' : 'FAILED: ') + path + (detail ? '\n' + detail : ''), !data.ok);
       } catch (e) { showResult(e.message, false); }
     }
+
+    const PING_INTERVAL_MS = 5000;
+    const EXPECTED_RECONNECT_MS = 60000;
+    let outageStarted = 0;
+    let pingFailures = 0;
+    let recovering = false;
+    let suppressPingSuccessUntil = 0;
+
+    function startOutage(message) {
+      const overlay = document.getElementById('offline-overlay');
+      const messageEl = document.getElementById('offline-message');
+      if (messageEl && message) messageEl.textContent = message;
+      if (!overlay) return;
+      overlay.hidden = false;
+      if (!outageStarted) outageStarted = Date.now();
+    }
+
+    function stopOutage() {
+      const overlay = document.getElementById('offline-overlay');
+      if (overlay) overlay.hidden = true;
+      outageStarted = 0;
+      recovering = false;
+      const bar = document.getElementById('offline-progress-bar');
+      if (bar) bar.style.width = '0%';
+    }
+
+    function updateOutageProgress() {
+      if (!outageStarted) return;
+      const elapsed = Date.now() - outageStarted;
+      const percent = Math.min(100, Math.round((elapsed / EXPECTED_RECONNECT_MS) * 100));
+      const bar = document.getElementById('offline-progress-bar');
+      const detail = document.getElementById('offline-detail');
+      if (bar) bar.style.width = percent + '%';
+      if (detail) {
+        const seconds = Math.max(0, Math.ceil((EXPECTED_RECONNECT_MS - elapsed) / 1000));
+        detail.textContent = percent < 100
+          ? 'Expected Bluetooth PAN recovery: about ' + seconds + ' seconds.'
+          : 'Still waiting. Bluetooth PAN can take a minute or two after a reboot.';
+      }
+    }
+
+    async function pingStatus() {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      try {
+        const response = await fetch('/api/status', {
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        await response.json();
+        if (Date.now() < suppressPingSuccessUntil) return;
+        if (pingFailures > 0 && !recovering) {
+          recovering = true;
+          const title = document.getElementById('offline-title');
+          const detail = document.getElementById('offline-detail');
+          if (title) title.textContent = 'Connection restored';
+          if (detail) detail.textContent = 'Reloading the current page…';
+          setTimeout(() => location.reload(), 900);
+          return;
+        }
+        if (pingFailures === 0) stopOutage();
+      } catch (e) {
+        pingFailures += 1;
+        if (!outageStarted) startOutage('Waiting for the management interface to come back…');
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    setInterval(updateOutageProgress, 1000);
+    setInterval(pingStatus, PING_INTERVAL_MS);
+    setTimeout(pingStatus, 1200);
   </script>
 </body>
 </html>

@@ -135,6 +135,36 @@ def test_cli_records_activity_log(tmp_path: Path):
     assert "CLI command=payload validate result=error" in lines[1]
 
 
+def test_payload_stage_unstage_and_staged(tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+
+    assert main(
+        ["payload", "stage", "payloads/ducky/example.txt", "--root", str(root)]
+    ) == 0
+    assert "Staged for next boot" in capsys.readouterr().out
+    assert (root / "state" / "staged_payload").read_text().strip() == (
+        "payloads/ducky/example.txt"
+    )
+
+    assert main(["payload", "staged", "--root", str(root)]) == 0
+    assert capsys.readouterr().out.strip() == "payloads/ducky/example.txt"
+
+    assert main(["payload", "unstage", "--root", str(root)]) == 0
+    assert "cleared" in capsys.readouterr().out
+    assert not (root / "state" / "staged_payload").exists()
+
+    assert main(["payload", "stage", "missing.txt", "--root", str(root)]) == 1
+    assert "does not exist" in capsys.readouterr().err
+
+
+def test_payload_stage_rejects_non_payload_extensions(tmp_path: Path, capsys):
+    root = make_install_root(tmp_path)
+    (root / "payloads" / "README.md").write_text("# notes\n", encoding="utf-8")
+
+    assert main(["payload", "stage", "README.md", "--root", str(root)]) == 1
+    assert "unsupported payload extension" in capsys.readouterr().err
+
+
 def test_payload_run_python(monkeypatch, tmp_path: Path, capsys):
     root = make_install_root(tmp_path)
     monkeypatch.setattr(

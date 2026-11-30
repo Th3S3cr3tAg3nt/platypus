@@ -9,6 +9,7 @@ configurable for local validation.
 import base64
 import hmac
 import os
+import subprocess
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -24,15 +25,29 @@ from ..config import Config, load_config
 from ..gadget import GadgetManager
 from ..gadget.errors import GadgetError
 from ..log import record, tail
-from ..modes import MODE_SUFFIXES, list_modes, load_mode, read_active_mode, write_active_mode
-from ..orchestrator import read_applied_mode
+from ..modes import (
+    MODE_SUFFIXES,
+    ModeError,
+    list_modes,
+    load_mode,
+    read_active_mode,
+    write_active_mode,
+)
+from ..orchestrator import Orchestrator, read_applied_mode
 from ..paths import runtime_paths
 from ..payloads import (
+    PAYLOAD_SUFFIXES,
     PayloadContext,
     PayloadError,
     PayloadRunner,
     infer_payload_type,
     validate_script,
+)
+from ..staging import (
+    clear_staged_payload,
+    payload_display_path,
+    read_staged_payload,
+    write_staged_payload,
 )
 from ..wifi import WifiManager
 
@@ -69,12 +84,15 @@ def _list_files(base: Path, suffixes: Optional[tuple] = None) -> List[Dict[str, 
     for path in sorted(base.rglob("*")):
         if not path.is_file():
             continue
+        relative = path.relative_to(base)
+        if any(part.startswith(".") for part in relative.parts):
+            continue
         if suffixes and path.suffix.lower() not in suffixes:
             continue
         stat = path.stat()
         entries.append(
             {
-                "path": str(path.relative_to(base)),
+                "path": str(relative),
                 "name": path.name,
                 "size": stat.st_size,
                 "mtime": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stat.st_mtime)),
@@ -103,6 +121,14 @@ def create_app(
     loot_dir = runtime_paths(cfg.root).loot_dir
 
     app = FastAPI(title="Platypus Management", docs_url=None, redoc_url=None)
+
+    @app.middleware("http")
+    async def no_cache(request: Request, call_next: Any):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+        return response
 
     def audit(event: str, **fields: Any) -> None:
         record(cfg.root, event, **fields)
@@ -202,6 +228,8 @@ def create_app(
                 "version": "management-1",
                 "active_mode": read_active_mode(modes_dir),
                 "applied_mode": read_applied_mode(cfg.root),
+                "staged_payload": payload_display_path(read_staged_payload(cfg.root) or "")
+                or None,
                 "gadget": gadget,
                 "bluetooth": bluetooth,
                 "wifi": wifi,
@@ -212,6 +240,8 @@ def create_app(
     # -- modes ----------------------------------------------------------
     @app.get("/modes", response_class=HTMLResponse)
     async def modes_page(request: Request, _: None = Depends(require_auth)) -> HTMLResponse:
+        active_name = read_active_mode(modes_dir)
+        applied_name = read_applied_mode(cfg.root)
         modes = []
         for mode in list_modes(modes_dir, install_root=cfg.root):
             modes.append(
@@ -221,9 +251,22 @@ def create_app(
                     "usb": ", ".join(item.name for item in mode.usb.functions),
                     "payloads": len(mode.payload),
                     "file": str(mode.source.relative_to(modes_dir)) if mode.source else "",
+                    "active": mode.name == active_name,
+                    "current": mode.name == applied_name,
                 }
             )
-        return page(request, "modes.html", modes=modes, files=_list_files(modes_dir, MODE_SUFFIXES))
+        active_file = next(
+            (item["file"] for item in modes if item["name"] == active_name), ""
+        )
+        return page(
+            request,
+            "modes.html",
+            modes=modes,
+            files=_list_files(modes_dir, MODE_SUFFIXES),
+            active_mode=active_name,
+            applied_mode=applied_name,
+            active_mode_file=active_file,
+        )
 
     @app.get("/modes/edit", response_class=HTMLResponse)
     async def mode_edit(
@@ -292,6 +335,30 @@ def create_app(
         audit("mode_activate", mode=mode.name)
         return JSONResponse({"ok": True, "active": mode.name})
 
+    @app.post("/api/modes/{path:path}/apply")
+    async def mode_apply(
+        path: str, _: None = Depends(require_auth)
+    ) -> JSONResponse:
+        target = _safe_relative(modes_dir, path)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="mode not found")
+        try:
+            mode = load_mode(target, install_root=cfg.root)
+            result = Orchestrator(cfg.root).apply_mode(mode.name)
+        except (ModeError, GadgetError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        audit("mode_apply", mode=result.mode)
+        return JSONResponse({"ok": True, "applied": result.mode})
+
+    @app.post("/api/system/reboot")
+    async def system_reboot(_: None = Depends(require_auth)) -> JSONResponse:
+        audit("system_reboot")
+        subprocess.Popen(
+            ["sh", "-c", "sleep 2; systemctl reboot"],
+            start_new_session=True,
+        )
+        return JSONResponse({"ok": True, "message": "Reboot scheduled"})
+
     @app.post("/api/modes/{path:path}/delete")
     async def mode_delete(path: str, _: None = Depends(require_auth)) -> JSONResponse:
         target = _safe_relative(modes_dir, path)
@@ -305,11 +372,17 @@ def create_app(
     @app.get("/payloads", response_class=HTMLResponse)
     async def payloads_page(request: Request, _: None = Depends(require_auth)) -> HTMLResponse:
         files = []
-        for entry in _list_files(payloads_dir):
+        for entry in _list_files(payloads_dir, PAYLOAD_SUFFIXES):
             item = dict(entry)
             item["type"] = infer_payload_type(entry["path"])
             files.append(item)
-        return page(request, "payloads.html", files=files)
+        staged = read_staged_payload(cfg.root)
+        return page(
+            request,
+            "payloads.html",
+            files=files,
+            staged_payload=payload_display_path(staged) if staged else None,
+        )
 
     @app.get("/payloads/edit", response_class=HTMLResponse)
     async def payload_edit(
@@ -350,6 +423,14 @@ def create_app(
         if len(content.encode("utf-8")) > MAX_FILE_BYTES:
             raise HTTPException(status_code=400, detail="file is too large")
         target = _safe_relative(payloads_dir, name)
+        if target.suffix.lower() not in PAYLOAD_SUFFIXES:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "unsupported payload extension; use one of "
+                    + ", ".join(PAYLOAD_SUFFIXES)
+                ),
+            )
         if infer_payload_type(target) == "ducky":
             try:
                 validate_script(content)
@@ -372,11 +453,32 @@ def create_app(
         audit("payload_run", path=path, ok=result.ok)
         return JSONResponse(asdict(result))
 
+    @app.post("/api/payloads/{path:path}/stage")
+    async def payload_stage(path: str, _: None = Depends(require_auth)) -> JSONResponse:
+        target = _safe_relative(payloads_dir, path)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="payload not found")
+        if target.suffix.lower() not in PAYLOAD_SUFFIXES:
+            raise HTTPException(status_code=400, detail="unsupported payload type")
+        reference = f"payloads/{Path(path).as_posix()}"
+        write_staged_payload(cfg.root, reference)
+        audit("payload_stage", path=path)
+        return JSONResponse({"ok": True, "staged": path})
+
+    @app.post("/api/staged-payload/clear")
+    async def staged_payload_clear(_: None = Depends(require_auth)) -> JSONResponse:
+        removed = clear_staged_payload(cfg.root)
+        audit("payload_unstage", removed=removed)
+        return JSONResponse({"ok": True, "removed": removed})
+
     @app.post("/api/payloads/{path:path}/delete")
     async def payload_delete(path: str, _: None = Depends(require_auth)) -> JSONResponse:
         target = _safe_relative(payloads_dir, path)
         if not target.is_file():
             raise HTTPException(status_code=404, detail="payload not found")
+        reference = f"payloads/{Path(path).as_posix()}"
+        if read_staged_payload(cfg.root) == reference:
+            clear_staged_payload(cfg.root)
         target.unlink()
         audit("payload_delete", path=path)
         return JSONResponse({"ok": True})

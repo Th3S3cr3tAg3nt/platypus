@@ -31,6 +31,25 @@ Paths are resolved relative to the install root (`/opt/platypus`) unless they
 are absolute. One failing payload does not stop later payloads; failures are
 reported in `platypus boot` output and give the command a non-zero exit status.
 
+## Staging a Payload for the Next Boot
+
+One payload can be staged to run automatically after the active mode's gadget is
+applied at boot. The reference is stored in `state/staged_payload` and appended
+after the mode's own payload list, so a mode such as `hid_only` can stay
+unchanged while an ad-hoc DuckyScript file runs once after the next reboot.
+
+```bash
+platypus payload stage payloads/ducky/rickroll.txt
+platypus payload staged            # print the staged reference
+platypus payload unstage           # clear it
+```
+
+The web **Payloads** tab exposes the same Stage/Unstage controls. Staging is
+one-shot: a successful `platypus boot` clears it, while a failed run leaves it in
+place for inspection. `payload run` and `mode apply` never consume the staged
+payload. A DuckyScript payload still needs an active mode with the `hid` function
+so `/dev/hidg0` exists when the boot orchestrator reaches it.
+
 ## DuckyScript
 
 The interpreter writes standard 8-byte boot-keyboard reports to `/dev/hidg0`.
@@ -121,6 +140,9 @@ platypus payload validate payloads/ducky/example.txt
 platypus payload validate payloads/python/hello.py --type python
 platypus payload run payloads/python/hello.py
 platypus payload run payloads/ducky/example.txt --device /dev/hidg0
+platypus payload stage payloads/ducky/rickroll.txt   # run once after next boot
+platypus payload staged                              # show the staged payload
+platypus payload unstage                             # clear the staged payload
 sudo platypus boot                 # gadget + payloads + on_finish
 sudo platypus boot --no-payloads   # gadget only, safe wiring check
 ```
@@ -159,7 +181,7 @@ extension-only DuckyScript examples and how to validate them.
 
 The runtime is covered by unit tests for parsing, HID reports, extensions,
 context helpers, runners, failure handling, orchestrator integration and CLI
-commands (154 tests after Phase 5).
+commands (176 tests after Phase 5).
 
 Hardware validation on the Pi Zero W v1.1 (kernel 6.18) confirmed:
 
@@ -175,6 +197,8 @@ sudo systemctl restart platypus-mode.service
 sudo platypus boot --no-payloads (attack mode)       -> gadget applied, payload not run
 ```
 
-HID keystroke payloads were deliberately not executed against the attached
-host; validation used `payload validate` for DuckyScript syntax and extension-only
-scripts for real interpreter coverage.
+HID keystroke payloads were validated end-to-end through both the CLI and web
+Run action against an attached laptop: the host enumerated the 63-byte boot
+keyboard gadget, safe LED/LOOT payloads succeeded, and the rickroll DuckyScript
+typed the video URL. `/dev/hidg0` must be a character device; Platypus fails
+loudly instead of writing to a regular file when the HID gadget is absent.

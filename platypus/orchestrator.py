@@ -19,6 +19,7 @@ from .modes import (
 )
 from .paths import runtime_paths
 from .payloads import PayloadContext, PayloadResult, PayloadRunner
+from .staging import clear_staged_payload, read_staged_payload
 
 
 def read_applied_mode(root: Union[str, Path]) -> Optional[str]:
@@ -111,6 +112,23 @@ class Orchestrator:
     def load_mode(self, name: str) -> Mode:
         return load_mode_by_name(name, self.modes_dir, install_root=self.root)
 
+    def _payloads_for_boot(self, mode: Mode) -> tuple[List[Dict[str, Any]], Optional[int]]:
+        """Return the mode's payloads plus the optional staged payload.
+
+        The second item is the index of the staged payload in the returned
+        list, or ``None`` when nothing is staged.
+        """
+
+        payloads = [dict(item) for item in mode.payload]
+        staged = read_staged_payload(self.root)
+        if not staged:
+            return payloads, None
+        for index, item in enumerate(payloads):
+            if str(item.get("file", "")) == staged:
+                return payloads, index
+        payloads.append({"file": staged})
+        return payloads, len(payloads) - 1
+
     def apply_mode(self, name: str) -> BootResult:
         """Apply a mode's gadget without running payloads or on_finish actions."""
 
@@ -130,12 +148,18 @@ class Orchestrator:
         status = manager.apply(mode.usb)
         self._record_applied_mode(mode.name)
 
+        mode_payloads, staged_index = self._payloads_for_boot(mode)
         results: List[PayloadResult] = []
-        if self.run_payloads and mode.payload:
+        if self.run_payloads and mode_payloads:
             runner = self.runner or PayloadRunner(
                 PayloadContext(self.root, mode_name=mode.name, gadget=status)
             )
-            results = runner.run_all(mode.payload)
+            results = runner.run_all(mode_payloads)
+            # A staged payload is one-shot: clear it after a successful boot
+            # run, but keep it if it failed so the operator can inspect it.
+            if staged_index is not None and staged_index < len(results):
+                if results[staged_index].ok:
+                    clear_staged_payload(self.root)
 
         actions: List[str] = []
         on_finish = mode.on_finish.strip()
@@ -159,7 +183,7 @@ class Orchestrator:
         return BootResult(
             mode=mode.name,
             gadget=status,
-            payloads=mode.payload,
+            payloads=mode_payloads,
             results=results,
             actions=actions,
         )

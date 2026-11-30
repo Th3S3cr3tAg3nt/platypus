@@ -9,6 +9,25 @@ has not published a numbered release yet, so all work is tracked under
 
 ## [Unreleased]
 
+### Added — Management UI controls and payload staging
+
+- The Modes tab now shows **Current Mode** (the gadget attached right now) and
+  **Active Mode** (selected for next boot) side by side, with **Apply now** and
+  **Reboot now** actions backed by `POST /api/modes/<path>/apply` and
+  `POST /api/system/reboot`.
+- One payload can be staged for the next boot from the Payloads tab, from
+  `platypus payload stage|staged|unstage`, or by writing
+  `state/staged_payload`. The orchestrator appends it to the active mode's
+  payload list and clears it after a successful boot run; failed runs keep it
+  for inspection.
+- Payload listings now show only real payload extensions (`.txt`, `.duck`,
+  `.ducky`, `.py`, `.sh`, `.bash`) and hide dotfiles, so stale `.gitkeep` files
+  and Markdown notes no longer appear. Uploads with other extensions are
+  rejected.
+- Management responses send no-cache headers, and every page polls
+  `/api/status` with a grey reconnect overlay, centered pinging spinner and a
+  progress bar estimating Bluetooth PAN recovery after a reboot.
+
 ### Fixed — HID payloads
 
 - The HID report descriptor is now the canonical 63-byte boot keyboard

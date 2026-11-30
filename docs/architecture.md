@@ -76,6 +76,7 @@ A Bash Bunny–style multi-vector USB attack and automation platform built on th
 ├── web/                  # Static assets + templates for management UI
 ├── state/                # Runtime state, loot, logs (tmpfs or persistent)
 │   ├── applied_mode      # USB gadget applied right now
+│   └── staged_payload    # optional payload to run once after next boot
 └── config/               # Global defaults
 ```
 
@@ -183,6 +184,8 @@ Implemented in `platypus/bluetooth` and `platypus/web`. On boot (or on demand) t
 
 - View status: active mode (next boot), applied USB mode (current gadget), Bluetooth/PAN state and Wi-Fi AP state.
 - Change the active mode for the next boot (no automatic reboot or gadget teardown).
+- Apply a mode to the current USB gadget or reboot the Pi when explicitly confirmed.
+- Stage one payload to run automatically after the next boot.
 - Upload, edit and delete modes and payloads; DuckyScript and YAML are validated before save.
 - Run payloads with visible output/action reporting.
 - Browse, download and delete loot; tail `state/platypus.log`.

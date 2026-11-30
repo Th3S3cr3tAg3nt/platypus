@@ -90,8 +90,9 @@ sudo platypus boot                 # orchestrator entry point used by systemd
 `modes/active` is the mode selected for the **next boot**. The mode currently
 applied to the USB gadget is recorded separately in `state/applied_mode` and
 shown as **Applied mode** in `platypus status` and the web UI. `mode apply`
-changes only the applied gadget; `mode set` and the web UI's Activate button
-change only the next-boot pointer.
+changes only the applied gadget; `mode set` and the web UI's **Set next boot**
+control change only the next-boot pointer. The Modes tab also offers **Apply
+now** (rebuild the gadget immediately) and **Reboot now**.
 
 All mode commands accept `--root /path/to/install` for development and tests.
 The installed wrapper defaults to `/opt/platypus` and changes directory there
@@ -105,8 +106,10 @@ installed package.
 1. Reads `modes/active`.
 2. Loads and validates that mode.
 3. Tears down and rebuilds the `platypus` gadget via the Phase 1 engine.
-4. Runs each payload in order and reports per-payload results. Use
-   `platypus boot --no-payloads` to apply the gadget without executing payloads.
+4. Runs each payload in order and reports per-payload results. A payload staged
+   with `platypus payload stage` is appended after the mode's own payloads and
+   cleared after it succeeds. Use `platypus boot --no-payloads` to apply the
+   gadget without executing payloads.
 5. Applies `on_finish`:
    - `switch_to <mode>` updates `modes/active` after the gadget is applied.
    - `reboot` / `poweroff` are recorded but **not** executed automatically.
@@ -129,7 +132,7 @@ ready and before Bluetooth starts.
 ## Testing
 
 The mode loader, active pointer, orchestrator transitions, and CLI commands are
-covered by unit tests using an in-memory configfs adapter (154 tests after Phase 5). The Phase 4 web UI can also activate a mode for the next boot at `/modes`; it does not reboot or tear down the current gadget.
+covered by unit tests using an in-memory configfs adapter (176 tests after Phase 5). The Phase 4 web UI can activate a mode for the next boot, apply a mode to the current gadget, or reboot the Pi from `/modes`; it also stages payloads for the next boot from `/payloads`.
 
 Hardware validation on the Pi Zero W v1.1 (kernel 6.18) confirmed:
 

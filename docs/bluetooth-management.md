@@ -226,7 +226,7 @@ functions the active mode selected.
 
 Unit tests cover config merging, adapter/PAN command sequences, status parsing,
 Basic auth, mode and payload editing, path-traversal rejection, loot download,
-payload execution, Bluetooth device trust, update/deps, runtime paths and CLI dispatch (154 tests after Phase 5).
+payload execution, Bluetooth device trust, update/deps, runtime paths and CLI dispatch (176 tests after Phase 5).
 
 Hardware validation on the Pi Zero W v1.1 (32-bit OS Lite, kernel 6.18) confirmed:
 

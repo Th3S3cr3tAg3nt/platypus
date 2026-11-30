@@ -13,6 +13,8 @@ from .errors import PayloadError, PayloadFailed, PayloadNotFound, UnsupportedPay
 PathLike = Union[str, Path]
 Payload = Union[str, Dict[str, Any]]
 
+PAYLOAD_SUFFIXES = (".txt", ".duck", ".ducky", ".py", ".sh", ".bash")
+
 TYPE_ALIASES: Dict[str, str] = {
     "ducky": "ducky",
     "duckyscript": "ducky",

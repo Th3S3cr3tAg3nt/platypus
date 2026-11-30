@@ -19,6 +19,7 @@ from .errors import (
     UnsupportedPayload,
 )
 from .runners import (
+    PAYLOAD_SUFFIXES,
     TYPE_ALIASES,
     PayloadResult,
     PayloadRunner,
@@ -32,6 +33,7 @@ __all__ = [
     "DuckySyntaxError",
     "HIDUnavailable",
     "HidKeyboard",
+    "PAYLOAD_SUFFIXES",
     "TYPE_ALIASES",
     "PayloadContext",
     "PayloadError",

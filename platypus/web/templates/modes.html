@@ -2,10 +2,24 @@
 {% block title %}Modes{% endblock %}
 {% block content %}
 <h2>Modes</h2>
-<div class="panel" style="margin-bottom:16px">
-  <p><strong>Active mode (next boot):</strong> {{ active_mode or '(not set)' }}</p>
-  <p><strong>Applied USB mode (right now):</strong> {{ applied_mode or 'unknown' }}</p>
-  <p class="muted small">Activate changes the next boot only. To replace the gadget now, run <code>sudo platypus mode apply &lt;name&gt;</code> on the Pi.</p>
+<div class="cards" style="margin-bottom:16px">
+  <section class="card">
+    <h3>Current Mode</h3>
+    <p class="mode-name">{{ applied_mode or 'unknown' }}</p>
+    <p class="muted small">Applied to the USB gadget right now.</p>
+    {% if active_mode and active_mode != applied_mode and active_mode_file %}
+    <div class="actions"><button class="primary" onclick='applyMode({{ active_mode_file|tojson }})'>Apply Active Now</button></div>
+    {% endif %}
+  </section>
+  <section class="card">
+    <h3>Active Mode</h3>
+    <p class="mode-name">{{ active_mode or '(not set)' }}</p>
+    <p class="muted small">Selected for the next boot.</p>
+    <div class="actions"><button class="primary" onclick='rebootNow()'>Reboot Now</button></div>
+    {% if active_mode %}
+    <p class="muted small">Apply now: <code>sudo platypus mode apply {{ active_mode }}</code><br>Reboot: <code>sudo reboot</code></p>
+    {% endif %}
+  </section>
 </div>
 <div class="panel">
   <div class="toolbar">
@@ -24,7 +38,8 @@
         <td><code>{{ mode.file }}</code></td>
         <td class="actions">
           <a href="/modes/edit?path={{ mode.file|urlencode }}"><button>Edit</button></a>
-          {% if active_mode != mode.name %}<button onclick='activateMode({{ mode.file|tojson }})'>Activate</button>{% else %}<span class="muted small">active</span>{% endif %}
+          {% if mode.active %}<span class="badge">next boot</span>{% else %}<button onclick='activateMode({{ mode.file|tojson }})'>Set next boot</button>{% endif %}
+          {% if mode.current %}<span class="badge">current</span>{% else %}<button onclick='applyMode({{ mode.file|tojson }})'>Apply now</button>{% endif %}
           <button class="danger" onclick='deleteFile("mode", {{ mode.file|tojson }})'>Delete</button>
         </td>
       </tr>
