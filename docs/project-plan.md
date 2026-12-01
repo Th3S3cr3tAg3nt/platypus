@@ -163,13 +163,16 @@ Done:
 - **Boot tuning** in `install.sh`. cloud-init is disabled, `ds=nocloud` is removed, netplan is masked and its YAML moved to `/etc/platypus/netplan-backup`, NetworkManager and its wait-online unit are not started at boot, `rpi-swap-generator` is masked, the package is precompiled, and headless firmware probing is turned off. See [boot-performance.md](boot-performance.md).
 - **Home Wi-Fi is optional.** `scripts/release-wifi.sh` frees `wlan0` for the Wi-Fi AP. `scripts/restore-wifi.sh` gives the home network back. See [wifi-ap-fallback.md](wifi-ap-fallback.md).
 - **Measured result.** Userspace boot time went from 2 min 43 s to 43 s. The Bluetooth PAN and web UI are up about 46 s after power-on (they took about 1 min 27 s before this phase, because payloads ran first), and the payloads finish about 53 s after power-on.
+- **Optional e-Paper status display.** A Waveshare 2.13 inch V2 HAT shows a large `ARMED` banner when a payload is staged, plus the staged payload, next mode and current mode. `install.sh --display` enables SPI, installs the Python packages, enables `platypus-display.service` and sets `display.enabled: true`. It is off by default, polls the same files as the CLI/UI and never blocks the PAN. See [e-paper-display.md](e-paper-display.md). Rendering, config and CLI are unit-tested; real panel validation is still open.
 
 ### Handoff – where to pick up
 
-**Read this first in a new session.** The code, tests (210 passing) and docs are committed and pushed. The Pi is in the state below.
+**Read this first in a new session.** The Phase 6 commits through `d8e369e` are pushed. The e-Paper work in this repository has 226 passing tests locally, but has not been validated on the panel yet. The Pi is in the state below.
 
 *Device state at handoff (Pi Zero W, test device):*
-- Reached over the Bluetooth PAN at `10.42.0.1` (the laptop side gets an address such as `10.42.0.38`). The home Wi-Fi is **released**, so `192.168.0.12` is no longer reachable. The web UI runs on port 8080 with HTTP basic auth.
+- Normally reached over the Bluetooth PAN at `10.42.0.1` (the laptop side gets an address such as `10.42.0.38`). The home Wi-Fi is **released**, so `192.168.0.12` is no longer reachable. The web UI runs on port 8080 with HTTP basic auth.
+- After the e-Paper setup reboot, the PAN is **not answering**: BlueZ sees NAP on the Pi but the Pi refuses the PAN connection. The Pi needs local/physical checks (console, HDMI or a USB network) before further remote work. `platypus-bluetooth.service` and the reason it did not register the NAP server should be checked first.
+- `dtparam=spi=on` is set in `/boot/firmware/config.txt`, `platypus-display.service` is enabled, `display.enabled: true` is in `/opt/platypus/config/config.yaml`, and the display packages install in `/opt/platypus/venv`. `/dev/spidev0.0` and a real panel refresh have not been verified.
 - NetworkManager, its wait-online unit and `wpa_supplicant` are disabled at boot. `wlan0` is unmanaged.
 - Staged mode `hid_only`, no staged payload. Current mode `hid_only`. Keep these unless the user asks for a change.
 - Credentials are not stored in this repository. Use the account and PIN set on the device, and change the default web PIN in `config/config.yaml` before any real deployment.
@@ -177,15 +180,17 @@ Done:
 *Deploying to the Pi from the laptop:* rsync the repo to `/home/agent/platypus/` (excluding `.git`, `__pycache__`, `state`, `venv`). Then copy it to `/opt/platypus/` with sudo, excluding `state`, `venv`, `modes/staged` and `modes/active`. Restart `platypus-bluetooth.service` for web changes; that drops the PAN for about 20 s. Boot tuning from `install.sh` can be applied by running the `optimise_boot` function alone. A full `install.sh --update` also works but spends about 8 minutes in pip. Reboot to apply `cmdline.txt` and `config.txt` changes.
 
 *Open items, in priority order:*
-1. **Gadget stage speed (about 13 s).** This runs before Bluetooth and is mostly Python startup and SD card reads. A warm import of the orchestrator takes about 2 s and a cold import about 3.6 s. Build a gadget-only entry point that imports only the gadget and mode code, and consider caching the parsed mode.
-2. **Internet over Bluetooth.** With Wi-Fi released, the only uplink is the PAN. Plan: NAT on the laptop, a default route on the Pi via the laptop's PAN address, and DNS through the laptop. Add a `platypus bluetooth uplink` command or script, and an `internet` capability that is separate from `network`. This is needed before updates can run without the home network.
-3. **Wi-Fi AP payloads.** Decide the first Wi-Fi payload types and their requirements. Build a preflight into `wifi start` that checks `wpa_supplicant`, NetworkManager and the `wlan0` state, instead of relying on `release-wifi.sh` being run first.
-4. **Restoring home Wi-Fi is slow (about 75 s).** NetworkManager runs netplan at startup. If home Wi-Fi returns often, configure `wpa_supplicant` directly and drop netplan.
-5. **Fresh-image test.** Most of the installer changes were tested piecemeal on the existing device: the `optimise_boot` function, the units and a `--update` run. A full install from a fresh Raspberry Pi OS Lite image has not been done.
-6. **Web UI.** Show the capability state on the dashboard and on the Payloads page, so a blocked payload can be seen before it is run.
-7. **Shell scripts have no tests.** `release-wifi.sh`, `restore-wifi.sh` and the installer's `optimise_boot` are only checked by hand on the device. Consider a test harness or a manual checklist.
-8. **Zero 2 W and faster storage.** Measure the same boot on a Pi Zero 2 W and an A2 card. The SD card root wait (about 12 s) and the Python start are the main costs left.
-9. **Root Markdown mirrors.** `Architecture.md`, `Mode-System.md`, `Payload-Runtime.md`, `Bluetooth-Management.md` and `Boot-Performance.md` are updated for Phase 6, but they are not byte-identical to `platypus/docs/`. `Architecture.md` also has older `/opt/pibunny` references.
+1. **Recover the Pi's management plane.** The PAN was reachable before the e-Paper setup reboot and is now refused. Check the device locally, confirm `platypus-bluetooth.service` is active and that `bt-network --server nap br0` registered, then verify `/dev/spidev0.0`.
+2. **Validate the real panel.** With SPI up, run `sudo platypus display show`, then stage a payload and force a refresh to confirm the `ARMED` banner. Check two refreshes in a row work after `sleep()` closes SPI.
+3. **Gadget stage speed (about 13 s).** This runs before Bluetooth and is mostly Python startup and SD card reads. A warm import of the orchestrator takes about 2 s and a cold import about 3.6 s. Build a gadget-only entry point that imports only the gadget and mode code, and consider caching the parsed mode.
+4. **Internet over Bluetooth.** With Wi-Fi released, the only uplink is the PAN. Plan: NAT on the laptop, a default route on the Pi via the laptop's PAN address, and DNS through the laptop. Add a `platypus bluetooth uplink` command or script, and an `internet` capability that is separate from `network`. This is needed before updates can run without the home network.
+5. **Wi-Fi AP payloads.** Decide the first Wi-Fi payload types and their requirements. Build a preflight into `wifi start` that checks `wpa_supplicant`, NetworkManager and the `wlan0` state, instead of relying on `release-wifi.sh` being run first.
+6. **Restoring home Wi-Fi is slow (about 75 s).** NetworkManager runs netplan at startup. If home Wi-Fi returns often, configure `wpa_supplicant` directly and drop netplan.
+7. **Fresh-image test.** Most of the installer changes were tested piecemeal on the existing device: the `optimise_boot` function, the units and a `--update` run. A full install from a fresh Raspberry Pi OS Lite image has not been done.
+8. **Web UI.** Show the capability state on the dashboard and on the Payloads page, so a blocked payload can be seen before it is run.
+9. **Shell scripts have no tests.** `release-wifi.sh`, `restore-wifi.sh` and the installer's `optimise_boot` are only checked by hand on the device. Consider a test harness or a manual checklist.
+10. **Zero 2 W and faster storage.** Measure the same boot on a Pi Zero 2 W and an A2 card. The SD card root wait (about 12 s) and the Python start are the main costs left.
+11. **Root Markdown mirrors.** `Architecture.md`, `Mode-System.md`, `Payload-Runtime.md`, `Bluetooth-Management.md` and `Boot-Performance.md` are updated for Phase 6, but they are not byte-identical to `platypus/docs/`. `Architecture.md` also has older `/opt/pibunny` references.
 
 *Known limits and caveats:*
 - The `network` capability means any non-loopback interface with an IPv4 address. That includes the PAN bridge `br0`, so it does not mean internet access.
@@ -260,6 +265,8 @@ Development of pure-Python components can happen on any machine; gadget and Blue
 | Payload preconditions      | Declared `requires:` capabilities, waited on before running | Payloads for Wi-Fi and other hardware need a clear failure mode |
 | Management path            | Bluetooth PAN first; home Wi-Fi optional    | Wi-Fi is needed for the AP; the PAN works without it |
 | Boot networking            | NetworkManager and netplan off at boot      | netplan adds about 25 s per start and reloads systemd each time |
+| Status display             | Optional Waveshare 2.13 inch V2, off by default | A visible `ARMED` warning is useful, but not every device has a HAT |
+| Display driver             | Two vendored Waveshare files                | Avoid copying the whole external repository onto the SD card |
 
 ---
 

@@ -72,6 +72,11 @@ The boot is also split into two units:
   parallel with the PAN and UI. Each payload waits only for its own declared
   [requirements](payload-runtime.md#requirements).
 
+The optional [e-Paper display](e-paper-display.md) starts after the gadget unit
+but is not on the critical path. Its first refresh can take a few seconds, and
+subsequent refreshes happen only when the status changes, so it does not delay
+the PAN or web UI.
+
 ## Home Wi-Fi and the Wi-Fi AP
 
 The Pi no longer joins your home Wi-Fi at boot. Platypus manages its own

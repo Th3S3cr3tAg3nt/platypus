@@ -56,6 +56,13 @@ wifi:
 #   user: platypus
 #   pin: "change-me"
 
+# Optional Waveshare e-Paper status screen. Off unless enabled on the device.
+# Enable with: sudo ./install.sh --display (see docs/e-paper-display.md).
+display:
+  enabled: false
+  model: epd2in13_V2     # the only model with a vendored driver
+  interval: 5            # seconds between status checks; the panel only refreshes on change
+
 logging:
   level: INFO
   file: /opt/platypus/state/platypus.log

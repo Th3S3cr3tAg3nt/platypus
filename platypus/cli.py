@@ -304,6 +304,66 @@ def cmd_boot(args: argparse.Namespace) -> int:
     return 1 if result.has_failures else 0
 
 
+def _display_support():
+    """Import e-Paper support only when a display command is used."""
+
+    try:
+        from .display import (
+            EPaperPanel,
+            PanelError,
+            gather_status,
+            render,
+            write_preview,
+        )
+        from .display.service import run_loop
+    except ImportError as exc:
+        raise RuntimeError(
+            "e-Paper support needs Pillow; install it with install.sh --display"
+        ) from exc
+    return EPaperPanel, PanelError, gather_status, render, write_preview, run_loop
+
+
+def cmd_display_preview(args: argparse.Namespace) -> int:
+    try:
+        _, _, gather_status, _, write_preview, _ = _display_support()
+    except RuntimeError as exc:
+        return _handle_error(exc)
+    root = _config_for(args).root
+    out = Path(args.out) if args.out else runtime_paths(root).state_dir / "display-preview.png"
+    if not out.is_absolute():
+        out = Path.cwd() / out
+    path = write_preview(gather_status(root), out)
+    print(f"Preview written to {path} (no hardware touched)")
+    return 0
+
+
+def cmd_display_show(args: argparse.Namespace) -> int:
+    try:
+        EPaperPanel, PanelError, gather_status, render, _, _ = _display_support()
+    except RuntimeError as exc:
+        return _handle_error(exc)
+    cfg = _config_for(args)
+    try:
+        EPaperPanel(cfg.display.model).show(render(gather_status(cfg.root)))
+    except PanelError as exc:
+        return _handle_error(exc)
+    print(f"Shown on the {cfg.display.model} panel.")
+    return 0
+
+
+def cmd_display_run(args: argparse.Namespace) -> int:
+    cfg = _config_for(args)
+    if not cfg.display.enabled:
+        print("Display is disabled (display.enabled: false in config/config.yaml).")
+        return 0
+    try:
+        EPaperPanel, PanelError, _, _, _, run_loop = _display_support()
+        panel = EPaperPanel(cfg.display.model)
+    except (RuntimeError, PanelError) as exc:
+        return _handle_error(exc)
+    return run_loop(cfg.root, panel, cfg.display.interval)
+
+
 def cmd_capabilities(args: argparse.Namespace) -> int:
     root = Path(args.root)
     probe = default_probe(root)
@@ -810,6 +870,23 @@ def build_parser() -> argparse.ArgumentParser:
     _add_root_argument(payload_requirements_parser)
     payload_requirements_parser.set_defaults(handler=cmd_payload_requirements)
 
+    display = sub.add_parser("display", help="Waveshare e-Paper status screen")
+    display_sub = display.add_subparsers(dest="display_command")
+    display_preview = display_sub.add_parser(
+        "preview", help="Render the status to a PNG (no hardware needed)"
+    )
+    display_preview.add_argument("--out", default=None, help="output PNG path")
+    _add_root_argument(display_preview)
+    display_preview.set_defaults(handler=cmd_display_preview)
+    display_show = display_sub.add_parser("show", help="Refresh the panel once now")
+    _add_root_argument(display_show)
+    display_show.set_defaults(handler=cmd_display_show)
+    display_run = display_sub.add_parser(
+        "run", help="Keep the panel in step with the device (used by platypus-display.service)"
+    )
+    _add_root_argument(display_run)
+    display_run.set_defaults(handler=cmd_display_run)
+
     capabilities = sub.add_parser(
         "capabilities", help="Show which hardware capabilities are ready now"
     )
@@ -930,7 +1007,7 @@ def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         return cmd_status(args)
     if args.command == "boot":
         return cmd_boot(args)
-    if args.command in {"gadget", "mode", "payload", "bluetooth", "wifi", "state", "update", "capabilities"}:
+    if args.command in {"gadget", "mode", "payload", "bluetooth", "wifi", "state", "update", "capabilities", "display"}:
         handler: Any = getattr(args, "handler", None)
         if handler is None:
             parser.parse_args([args.command, "--help"])

@@ -1,0 +1,6 @@
+# e-Paper status display dependencies (optional; installed by install.sh --display).
+# The Waveshare 2.13 inch V2 driver is vendored in platypus/display/waveshare.
+Pillow>=10.1
+spidev>=3.6
+gpiozero>=2.0
+lgpio>=0.2

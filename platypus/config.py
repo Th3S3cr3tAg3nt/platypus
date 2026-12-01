@@ -152,6 +152,15 @@ class WebConfig:
 
 
 @dataclass
+class DisplayConfig:
+    """Optional Waveshare e-Paper status display (see docs/e-paper-display.md)."""
+
+    enabled: bool = False
+    model: str = "epd2in13_V2"
+    interval: float = 5.0
+
+
+@dataclass
 class Config:
     """Merged Platypus configuration."""
 
@@ -160,6 +169,7 @@ class Config:
     bluetooth: BluetoothConfig = field(default_factory=BluetoothConfig)
     wifi: WifiConfig = field(default_factory=WifiConfig)
     web: WebConfig = field(default_factory=WebConfig)
+    display: DisplayConfig = field(default_factory=DisplayConfig)
 
     def __post_init__(self) -> None:
         self.root = Path(self.root)
@@ -206,6 +216,7 @@ def load_config(
     bluetooth = merged.get("bluetooth") or {}
     wifi = merged.get("wifi") or {}
     web = merged.get("web") or {}
+    display = merged.get("display") or {}
 
     return Config(
         root=install_root,
@@ -248,6 +259,11 @@ def load_config(
             auth_enabled=bool(web.get("auth_enabled", True)),
             user=str(web.get("user", "platypus")),
             pin=str(web.get("pin", bluetooth.get("pin", "123456"))),
+        ),
+        display=DisplayConfig(
+            enabled=bool(display.get("enabled", False)),
+            model=str(display.get("model", "epd2in13_V2") or "epd2in13_V2"),
+            interval=max(1.0, float(display.get("interval", 5.0))),
         ),
     )
 

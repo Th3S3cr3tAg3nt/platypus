@@ -4,7 +4,7 @@
 
 Platypus brings Bash Bunny-style capabilities to the Raspberry Pi Zero family. It uses USB gadget mode to present multiple device functions (HID, Ethernet, mass storage, serial, etc.), supports DuckyScript and Python/Bash payloads, remembers modes across reboots, and exposes a web management interface over Bluetooth.
 
-> **Status**: Phase 5 complete – external update flow, runtime-state controls and an isolated on-demand Wi-Fi AP. Phase 6 in progress – stealth default with staged/current modes, payload requirements, and a boot that reaches the Bluetooth PAN and web UI in about 46 s on Pi Zero W v1.1 (kernel 6.18). See [the project plan](docs/project-plan.md) and its handoff section to pick up.<br>
+> **Status**: Phase 5 complete – external update flow, runtime-state controls and an isolated on-demand Wi-Fi AP. Phase 6 in progress – stealth default with staged/current modes, payload requirements, an optional e-Paper `ARMED` display, and a boot that reaches the Bluetooth PAN and web UI in about 46 s on Pi Zero W v1.1 (kernel 6.18). See [the project plan](docs/project-plan.md) and its handoff section to pick up.<br>
 > **Hardware**: Raspberry Pi Zero / Zero W / Zero 2 W<br>
 > **Base OS**: 32-bit Raspberry Pi OS Lite (required for Pi Zero W v1.1)
 
@@ -95,6 +95,20 @@ binds to `0.0.0.0`, so `http://10.42.0.1:8080/` (PAN) and
 `http://10.43.0.1:8080/` (AP) serve the same UI. Change the default web PIN
 before deployment and do not expose the Pi to an untrusted wired network.
 
+An optional Waveshare 2.13 inch V2 e-Paper HAT shows **ARMED** when a payload
+is staged, plus the payload, next-boot mode and current USB mode. It is off by
+default and never blocks the PAN or web UI:
+
+```bash
+sudo ./install.sh --display     # enable SPI, install packages and the service
+sudo reboot
+platypus display preview        # check the screen image without hardware
+sudo platypus display show      # force one panel refresh
+```
+
+See [e-Paper Display](docs/e-paper-display.md) for configuration and
+troubleshooting.
+
 See [External Modules](docs/external-modules.md),
 [Read-Only Root](docs/read-only-root.md),
 [Wi-Fi AP Fallback](docs/wifi-ap-fallback.md) and
@@ -109,6 +123,7 @@ See [External Modules](docs/external-modules.md),
 - [Payload Runtime](docs/payload-runtime.md)
 - [Bluetooth Management](docs/bluetooth-management.md)
 - [Wi-Fi AP Fallback](docs/wifi-ap-fallback.md)
+- [e-Paper Display](docs/e-paper-display.md)
 - [External Modules](docs/external-modules.md)
 - [Read-Only Root](docs/read-only-root.md)
 - [Contributing](docs/contributing.md)

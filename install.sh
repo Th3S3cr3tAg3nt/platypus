@@ -7,6 +7,7 @@
 #   sudo ./install.sh              # Full install
 #   sudo ./install.sh --update     # Update code + modules
 #   sudo ./install.sh --dev        # Development mode (editable install)
+#   sudo ./install.sh --display    # Also set up the Waveshare 2.13 inch V2 e-Paper status screen
 #
 
 set -euo pipefail
@@ -405,6 +406,47 @@ NMCONF
     warn "cmdline.txt and config.txt changes take effect on the next reboot."
 }
 
+setup_display() {
+    log "Setting up the e-Paper status display (Waveshare 2.13 inch V2)..."
+    local config="/boot/firmware/config.txt"
+    [[ -f "${config}" ]] || config="/boot/config.txt"
+    # The panel talks to the Pi over SPI. The overlay takes effect after a reboot.
+    if grep -q '^#\?dtparam=spi=' "${config}"; then
+        sed -i -E 's/^#?dtparam=spi=.*/dtparam=spi=on/' "${config}"
+    else
+        echo "dtparam=spi=on" >> "${config}"
+    fi
+
+    if ! "${INSTALL_ROOT}/venv/bin/pip" install -q -r "${INSTALL_ROOT}/requirements-display.txt"; then
+        warn "Display packages failed to install; the status screen will not work until they do."
+        return 0
+    fi
+
+    cat > /etc/systemd/system/platypus-display.service << EOF
+[Unit]
+Description=Platypus e-Paper status display
+After=platypus-mode.service
+
+[Service]
+Type=simple
+WorkingDirectory=${INSTALL_ROOT}
+ExecStart=/usr/local/bin/platypus display run --root ${INSTALL_ROOT}
+Restart=on-failure
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable platypus-display.service
+
+    (cd "${INSTALL_ROOT}" && "${INSTALL_ROOT}/venv/bin/python" -c \
+        "from pathlib import Path; from platypus.config import save_config_value; save_config_value(Path('${INSTALL_ROOT}'), 'display', 'enabled', True)")
+    warn "SPI is enabled in ${config}. Reboot before the screen will work."
+}
+
 process_deps() {
     log "Processing external modules from deps.yaml (if any)..."
     if [[ -f "${INSTALL_ROOT}/deps.yaml" ]]; then
@@ -442,13 +484,15 @@ print_final_message() {
 # ----- Argument parsing -----
 UPDATE=false
 DEV_MODE=false
+DISPLAY=false
 
 while [[ $# -gt 0 ]]; do
     case $1 in
         --update) UPDATE=true; shift ;;
         --dev)    DEV_MODE=true; shift ;;
+        --display) DISPLAY=true; shift ;;
         -h|--help)
-            echo "Usage: sudo ./install.sh [--update] [--dev]"
+            echo "Usage: sudo ./install.sh [--update] [--dev] [--display]"
             exit 0
             ;;
         *) err "Unknown option: $1"; exit 1 ;;
@@ -469,6 +513,9 @@ enable_modules
 install_systemd_units
 optimise_boot
 process_deps
+if [[ "${DISPLAY}" == true ]]; then
+    setup_display
+fi
 configure_wifi
 
 print_final_message

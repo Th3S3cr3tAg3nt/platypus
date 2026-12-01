@@ -9,6 +9,23 @@ has not published a numbered release yet, so all work is tracked under
 
 ## [Unreleased]
 
+### Added — Optional e-Paper status display
+
+- A Waveshare 2.13 inch V2 e-Paper HAT can show the device state at a glance:
+  a large `ARMED` banner when a payload is staged, the staged payload name, the
+  next-boot mode and the current USB mode. Without a staged payload it shows
+  `PLATYPUS  NOT ARMED`.
+- `install.sh --display` enables SPI, installs the small set of Python display
+  dependencies, enables `platypus-display.service` and turns the feature on in
+  `config/config.yaml`. It is off by default and is not on the boot critical
+  path. The Waveshare driver is vendored, unmodified, in
+  `platypus/display/waveshare` so no network download is needed at runtime.
+- New commands: `platypus display preview` (writes a PNG with no hardware),
+  `platypus display show` (one forced refresh) and `platypus display run` (the
+  service loop). The service polls every `display.interval` seconds, redraws
+  only when the status changes and backs off after failures. See
+  `docs/e-paper-display.md`.
+
 ### Changed — Stealth default and staged/current terminology
 
 - A fresh install now stages the new empty `stealth` mode, whose
