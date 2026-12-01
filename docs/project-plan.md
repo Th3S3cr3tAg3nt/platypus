@@ -148,6 +148,52 @@ with the laptop untrusted on the Pi, Ubuntu GNOME GUI tethering, and a clean
 - Documentation and contribution guide — see [contributing.md](contributing.md)
 - Optional Wi-Fi AP fallback management channel on isolated `br1`/`10.43.0.1/24`, with per-device WPA2-PSK and a single web process on `0.0.0.0`
 
+### Phase 6 – Fast Boot, Staged Modes & Payload Requirements
+> Status: in progress. The items below are committed (`775d68f`, `392be8b`, `def3db4`, `3ebdce2`) and were validated on a Pi Zero W v1.1 (kernel 6.18) between 30 Nov and 1 Dec 2026. Open items are listed in the handoff below.
+
+Done:
+
+- **Staged and current modes.** `modes/staged` is the next-boot selection and `state/current_mode` records the gadget attached right now. Legacy `modes/active` and `state/applied_mode` are read as fallbacks and migrated. Nothing switches back automatically. See [mode-system.md](mode-system.md).
+- **Stealth default.** A fresh install stages `stealth`, a mode with `usb.functions: []`. The gadget is torn down, so the Pi presents no USB device.
+- **Management UI.** The Modes page has Current and Staged boxes. **Apply now** and **Reboot now** are in the Staged box. The dashboard has a Staged-for-next-boot box showing the queued payload.
+- **One-shot staged payload.** `payload stage` queues one payload. A successful boot clears it. A blocked or failed one stays queued for inspection.
+- **Split boot.** `platypus-mode.service` runs `boot --stage gadget` before Bluetooth. `platypus-payloads.service` runs `boot --stage payloads` in parallel with the PAN and web UI. See [mode-system.md](mode-system.md#boot-behaviour).
+- **Payload requirements.** Payloads declare `requires: [hid, network, ...]` in the mode YAML, or a `REM requires:` / `# requires:` header in the file. Before running, the orchestrator waits up to `requires_timeout` for each capability. A payload that is still blocked is reported as failed, naming the missing capability, and is not run. The capabilities are `usb-gadget`, `hid`, `storage`, `usb-net`, `network`, `bluetooth` and `wifi`. Commands: `platypus capabilities`, `platypus payload requirements <file>`. Manual run and the web Run button refuse missing requirements at once. See [payload-runtime.md](payload-runtime.md#requirements).
+- **Bug fix.** Bare string payloads in a mode now infer their type from the extension instead of running as DuckyScript.
+- **Boot tuning** in `install.sh`. cloud-init is disabled, `ds=nocloud` is removed, netplan is masked and its YAML moved to `/etc/platypus/netplan-backup`, NetworkManager and its wait-online unit are not started at boot, `rpi-swap-generator` is masked, the package is precompiled, and headless firmware probing is turned off. See [boot-performance.md](boot-performance.md).
+- **Home Wi-Fi is optional.** `scripts/release-wifi.sh` frees `wlan0` for the Wi-Fi AP. `scripts/restore-wifi.sh` gives the home network back. See [wifi-ap-fallback.md](wifi-ap-fallback.md).
+- **Measured result.** Userspace boot time went from 2 min 43 s to 43 s. The Bluetooth PAN and web UI are up about 46 s after power-on (they took about 1 min 27 s before this phase, because payloads ran first), and the payloads finish about 53 s after power-on.
+
+### Handoff – where to pick up
+
+**Read this first in a new session.** The code, tests (210 passing) and docs are committed and pushed. The Pi is in the state below.
+
+*Device state at handoff (Pi Zero W, test device):*
+- Reached over the Bluetooth PAN at `10.42.0.1` (the laptop side gets an address such as `10.42.0.38`). The home Wi-Fi is **released**, so `192.168.0.12` is no longer reachable. The web UI runs on port 8080 with HTTP basic auth.
+- NetworkManager, its wait-online unit and `wpa_supplicant` are disabled at boot. `wlan0` is unmanaged.
+- Staged mode `hid_only`, no staged payload. Current mode `hid_only`. Keep these unless the user asks for a change.
+- Credentials are not stored in this repository. Use the account and PIN set on the device, and change the default web PIN in `config/config.yaml` before any real deployment.
+
+*Deploying to the Pi from the laptop:* rsync the repo to `/home/agent/platypus/` (excluding `.git`, `__pycache__`, `state`, `venv`). Then copy it to `/opt/platypus/` with sudo, excluding `state`, `venv`, `modes/staged` and `modes/active`. Restart `platypus-bluetooth.service` for web changes; that drops the PAN for about 20 s. Boot tuning from `install.sh` can be applied by running the `optimise_boot` function alone. A full `install.sh --update` also works but spends about 8 minutes in pip. Reboot to apply `cmdline.txt` and `config.txt` changes.
+
+*Open items, in priority order:*
+1. **Gadget stage speed (about 13 s).** This runs before Bluetooth and is mostly Python startup and SD card reads. A warm import of the orchestrator takes about 2 s and a cold import about 3.6 s. Build a gadget-only entry point that imports only the gadget and mode code, and consider caching the parsed mode.
+2. **Internet over Bluetooth.** With Wi-Fi released, the only uplink is the PAN. Plan: NAT on the laptop, a default route on the Pi via the laptop's PAN address, and DNS through the laptop. Add a `platypus bluetooth uplink` command or script, and an `internet` capability that is separate from `network`. This is needed before updates can run without the home network.
+3. **Wi-Fi AP payloads.** Decide the first Wi-Fi payload types and their requirements. Build a preflight into `wifi start` that checks `wpa_supplicant`, NetworkManager and the `wlan0` state, instead of relying on `release-wifi.sh` being run first.
+4. **Restoring home Wi-Fi is slow (about 75 s).** NetworkManager runs netplan at startup. If home Wi-Fi returns often, configure `wpa_supplicant` directly and drop netplan.
+5. **Fresh-image test.** Most of the installer changes were tested piecemeal on the existing device: the `optimise_boot` function, the units and a `--update` run. A full install from a fresh Raspberry Pi OS Lite image has not been done.
+6. **Web UI.** Show the capability state on the dashboard and on the Payloads page, so a blocked payload can be seen before it is run.
+7. **Shell scripts have no tests.** `release-wifi.sh`, `restore-wifi.sh` and the installer's `optimise_boot` are only checked by hand on the device. Consider a test harness or a manual checklist.
+8. **Zero 2 W and faster storage.** Measure the same boot on a Pi Zero 2 W and an A2 card. The SD card root wait (about 12 s) and the Python start are the main costs left.
+9. **Root Markdown mirrors.** `Architecture.md`, `Mode-System.md`, `Payload-Runtime.md`, `Bluetooth-Management.md` and `Boot-Performance.md` are updated for Phase 6, but they are not byte-identical to `platypus/docs/`. `Architecture.md` also has older `/opt/pibunny` references.
+
+*Known limits and caveats:*
+- The `network` capability means any non-loopback interface with an IPv4 address. That includes the PAN bridge `br0`, so it does not mean internet access.
+- `platypus payload run` on a laptop, with `--root .`, reports `hid` as missing. This is expected because there is no gadget.
+- `state/` on the Pi is root-owned, so payload staging needs `sudo`.
+- `systemctl daemon-reload` still takes about 7 s on the Pi, because of the remaining generators.
+- The `rickroll.txt` demo types into the host through `GUI r`, which does not open a Run dialog on Linux. It is only for a host you own.
+
 ---
 
 ## 6. External Module Strategy (`deps.yaml`)
@@ -207,6 +253,13 @@ Development of pure-Python components can happen on any machine; gadget and Blue
 | Management                 | Bluetooth web UI                            | No extra cable or Wi-Fi required for basic use |
 | External code              | Declarative `deps.yaml` + git clone/pip     | Stay current without heavy vendoring |
 | Base OS                    | Raspberry Pi OS Lite                        | Best driver & community support for Zero |
+| Default mode               | `stealth` (no USB functions)                | Presents nothing to a host until a mode is chosen |
+| Mode persistence           | Stays staged until changed; no switch-back  | Predictable device state; easy to inspect and edit on the SD card |
+| Staged vs current          | `modes/staged` (next boot) vs `state/current_mode` (attached now) | Clear terms for the UI and CLI |
+| Boot split                 | Gadget before Bluetooth; payloads in a separate unit | Payloads must not delay the management plane |
+| Payload preconditions      | Declared `requires:` capabilities, waited on before running | Payloads for Wi-Fi and other hardware need a clear failure mode |
+| Management path            | Bluetooth PAN first; home Wi-Fi optional    | Wi-Fi is needed for the AP; the PAN works without it |
+| Boot networking            | NetworkManager and netplan off at boot      | netplan adds about 25 s per start and reloads systemd each time |
 
 ---
 
@@ -217,6 +270,8 @@ Development of pure-Python components can happen on any machine; gadget and Blue
 - Switch modes via a file change + reboot.
 - Connect over Bluetooth and open a basic web status page.
 - Install cleanly from a fresh Lite image with one script.
+- Boot to the Bluetooth PAN and web UI in about a minute, with payloads starting within seconds of the gadget (measured: about 46 s to the UI on the Pi Zero W).
+- Payloads that need missing hardware are refused with a clear message, not run half-way.
 
 ---
 

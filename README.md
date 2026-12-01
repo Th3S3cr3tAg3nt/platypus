@@ -4,7 +4,7 @@
 
 Platypus brings Bash Bunny-style capabilities to the Raspberry Pi Zero family. It uses USB gadget mode to present multiple device functions (HID, Ethernet, mass storage, serial, etc.), supports DuckyScript and Python/Bash payloads, remembers modes across reboots, and exposes a web management interface over Bluetooth.
 
-> **Status**: Phase 5 complete – external update flow, runtime-state controls and an isolated on-demand Wi-Fi AP, built on the Phase 1–4 USB/mode/payload/Bluetooth runtime, verified on Pi Zero W v1.1 (kernel 6.18)<br>
+> **Status**: Phase 5 complete – external update flow, runtime-state controls and an isolated on-demand Wi-Fi AP. Phase 6 in progress – stealth default with staged/current modes, payload requirements, and a boot that reaches the Bluetooth PAN and web UI in about 46 s on Pi Zero W v1.1 (kernel 6.18). See [the project plan](docs/project-plan.md) and its handoff section to pick up.<br>
 > **Hardware**: Raspberry Pi Zero / Zero W / Zero 2 W<br>
 > **Base OS**: 32-bit Raspberry Pi OS Lite (required for Pi Zero W v1.1)
 
